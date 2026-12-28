@@ -1,0 +1,178 @@
+package com.arponitis.playmaker2
+
+import android.Manifest
+import android.app.Activity
+import android.content.ComponentName
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.text.TextUtils
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+
+/**
+ * M0 onboarding + debug screen (framework Views, built in code).
+ *
+ * Grant order that works: 1) Accessibility, 2) Overlay, 3) Notifications
+ * (asked automatically), 4) Screen capture consent (per screenshot on
+ * Android 14+). Then "Start session" shows the bubble.
+ */
+class MainActivity : Activity() {
+
+    private lateinit var statusView: TextView
+    private lateinit var logView: TextView
+    private lateinit var tapInput: EditText
+
+    private val projectionRequestCode = 2001
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 48, 48, 48)
+        }
+        fun add(view: android.view.View) {
+            column.addView(view, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = 24 })
+        }
+        fun label(text: String, size: Float = 16f) = TextView(this).apply {
+            this.text = text; textSize = size
+        }
+        fun button(text: String, action: () -> Unit) = Button(this).apply {
+            this.text = text; setOnClickListener { action() }
+        }
+
+        add(label("PlayMaker 2.0 — M0 skeleton", 22f))
+        statusView = label("")
+        add(statusView)
+
+        add(label("1. Permissions", 18f))
+        add(button("Grant Accessibility (opens Settings)") {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        })
+        add(button("Grant overlay / draw over apps") {
+            startActivity(Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:$packageName")
+            ))
+        })
+        add(button("Grant screen capture (MediaProjection)") {
+            val manager = getSystemService(MediaProjectionManager::class.java)
+            @Suppress("DEPRECATION")
+            startActivityForResult(manager.createScreenCaptureIntent(), projectionRequestCode)
+        })
+
+        add(label("2. Session", 18f))
+        add(button("Start session (bubble + foreground service)") {
+            if (!Settings.canDrawOverlays(this)) {
+                log("Overlay permission missing — grant it first")
+            } else {
+                SessionService.start(this)
+                log("Session started; bubble should be on screen")
+            }
+            refreshStatus()
+        })
+        add(button("Stop session") {
+            SessionService.stop(this); log("Session stopped"); refreshStatus()
+        })
+
+        add(label("3. Debug actions", 18f))
+        tapInput = EditText(this).apply {
+            hint = "Text to tap, e.g. Settings"
+            setText("Settings")
+        }
+        add(tapInput)
+        add(button("Go Home, then tap text after 1s") {
+            val service = PlayMakerAccessibilityService.instance
+            if (service == null) { log("Accessibility service is OFF"); return@button }
+            service.goHome()
+            // Give the launcher a beat to draw before searching the tree.
+            window.decorView.postDelayed({
+                log(service.tapByText(tapInput.text.toString()))
+            }, 1000)
+        })
+        add(button("Tap text on current screen") {
+            val service = PlayMakerAccessibilityService.instance
+            log(service?.tapByText(tapInput.text.toString()) ?: "Accessibility service is OFF")
+        })
+        add(button("Dump UI tree to log + JSON") {
+            val service = PlayMakerAccessibilityService.instance
+            log(service?.dumpTree() ?: "Accessibility service is OFF")
+        })
+        add(button("Take one screenshot (needs capture consent + session)") {
+            if (!SessionService.running) {
+                log("Start the session first (Android 14+ needs the FGS for capture)")
+                return@button
+            }
+            Screenshotter.captureOnce(
+                this,
+                promoteToMediaProjectionFgs = { SessionService.instance?.promoteForCapture() },
+                callback = { log(it); refreshStatus() }
+            )
+        })
+
+        logView = label("", 13f)
+        add(logView)
+        setContentView(ScrollView(this).apply { addView(column) })
+
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2002)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshStatus()
+    }
+
+    @Deprecated("M0 uses the simple result API; fine for a debug screen")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == projectionRequestCode) {
+            Screenshotter.storeConsent(resultCode, data)
+            log(if (Screenshotter.hasConsent) "Screen capture consent granted"
+                else "Screen capture consent denied")
+            refreshStatus()
+        }
+    }
+
+    private fun isAccessibilityEnabled(): Boolean {
+        val expected = ComponentName(this, PlayMakerAccessibilityService::class.java)
+            .flattenToString()
+        val enabled = Settings.Secure.getString(
+            contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        ) ?: return false
+        val splitter = TextUtils.SimpleStringSplitter(':').apply { setString(enabled) }
+        while (splitter.hasNext()) if (splitter.next().equals(expected, true)) return true
+        return false
+    }
+
+    private fun refreshStatus() {
+        fun mark(ok: Boolean) = if (ok) "✓" else "✗"
+        statusView.text = buildString {
+            appendLine("${mark(isAccessibilityEnabled())} Accessibility service")
+            appendLine("${mark(Settings.canDrawOverlays(this@MainActivity))} Overlay permission")
+            appendLine("${mark(Screenshotter.hasConsent)} Screen capture consent (single-use on Android 14+)")
+            appendLine("${mark(SessionService.running)} Session / bubble running")
+        }
+    }
+
+    private fun log(message: String) {
+        logView.text = message
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+    }
+}

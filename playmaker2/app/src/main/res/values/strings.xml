@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accessibility_description">PlayMaker 2.0 reads the screen UI tree and taps on your behalf during a session you start. It does nothing until you start a session from the app.</string>
+</resources>
