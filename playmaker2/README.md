@@ -1,4 +1,4 @@
-# PlayMaker 2.0 — M2 golden tasks + evals
+# PlayMaker 2.0 — M3 Skydive feel
 
 Android full-control phone agent, successor to the 2022 Playmaker gesture
 project. M0 proved the hands (tree dump, tap-by-text, overlay bubble,
@@ -13,8 +13,14 @@ phone-side (Deny stops the action — tested), and an eval runner with
 a regression gate. Simulated mock run: 50/50 over 10 runs/task,
 baseline committed in `evals/results/` — harness proof, not model
 quality; real numbers need the Ollama model on the M3 + device runs
-(runbook: `evals/README.md`). See `PLAN.md` for the roadmap (M3 next)
-and `brain/README.md` for brain setup.
+(runbook: `evals/README.md`). M3 adds the Skydive feel: voice
+push-to-talk from the bubble, spoken step narration (mutable,
+secrets never spoken), a pre-tap highlight ring, pause/resume
+take-over (bubble + volume keys), and a Tier-2 vision fallback for
+tree-thin canvas/WebView screens (brain heuristic -> screenshot ->
+GUI grounding model -> coordinate tap; vision steps counted, >20%
+budget flagged). See `PLAN.md` for the roadmap (M4 next) and
+`brain/README.md` for brain + vision setup.
 
 Package: `com.arponitis.playmaker2` · compileSdk/targetSdk 35 ·
 minSdk 29 (Android 10; everything M0 needs is mature there, Android 14+
@@ -60,6 +66,10 @@ Open **PlayMaker 2.0**; the status block at the top tracks each grant.
 3. **Notifications** — accept the prompt (for the session notification).
 4. **Screen capture** — tap "Grant screen capture" and approve. On
    Android 14+ consent is single-use: one grant = one screenshot.
+   For a goal that may hit a canvas/WebView screen, grant this right
+   before running the goal so the vision fallback can use it.
+5. **Microphone** (M3) — tap "Grant microphone" for voice
+   push-to-talk. Optional: typed goals work without it.
 
 ## M0 exit test
 
@@ -105,15 +115,66 @@ Known M1 limits: ws:// only (no TLS), brain must be LAN-reachable,
 mock backend only scripts the alarm flow (+ label-match fallback),
 real-model quality is unmeasured until the bake-off runs on the M3.
 
+## M3 exit test — hands-free, watch it, grab control
+
+Prep: install the M3 APK over M2 (`adb install -r`; if Android
+refuses on signature, uninstall + re-grant — manual-build now keeps a
+stable debug keystore, so this should be the last time). Toggle the
+**PlayMaker 2.0 accessibility service off and back on once** so Android
+applies the new key-event-filtering config (volume-key interrupt).
+Grant Microphone. Brain: `python3 run_brain.py --backend mock`
+(mock vision included) or `--backend openai` + Ollama for real models.
+
+1. **Hands-free goal.** Start session, press Home, tap **🎤 Talk** on
+   the bubble, say *"Open Clock and set a 7am alarm"*. The bubble
+   shows the transcript, narration speaks the goal and each step,
+   and an **orange highlight ring** marks each tap target ~350ms
+   before it fires. ✅ Pass: alarm flow completes hands-free.
+   (No recognizer / mic denied → bubble sends you to the typed goal
+   field; that's the designed fallback, not a failure.)
+2. **Mute check.** Tap **🔊 Narrate** to mute, run a short goal:
+   silent. Tap again to unmute. Setting persists across restarts.
+   Typed text, passwords, and OTP-style codes are never spoken.
+3. **Grab control mid-task.** Start a goal; mid-flow tap **⏸ Pause**
+   (or press **Volume Down**). ✅ Pass: agent stops immediately —
+   a highlighted tap does not fire, a pending confirm is denied —
+   and you can use the phone freely. Tap **▶ Resume** (or Volume Up):
+   the brain re-plans from wherever you left the screen, it does not
+   blind-retry the cancelled step. STOP still ends everything.
+4. **Thin-tree app (vision fallback).** Grant screen capture, then
+   open a canvas/WebView screen whose controls have no accessibility
+   labels (e.g. a web video player in Chrome, or a simple game), and
+   run a goal like *"Tap Play to start playback"*. ✅ Pass: log shows
+   `tree too thin -> screenshot requested`, narration says it's
+   taking a screenshot, the ring appears at the vision-grounded
+   point, and the tap lands. With mock vision the grounding is a
+   fixed Play-button double — real grounding needs
+   `--vision-backend openai` with GUI-Owl/MiMo-VL served (see
+   `brain/README.md`). Without capture consent the brain logs
+   screenshot-unavailable and falls back to tree planning.
+5. **Highlight tuning (optional).** In the app, set pre-tap highlight
+   ms (350 default; 0 disables; try 800 to really see it), Run goal
+   once to save.
+
 ## What's stubbed / known limitations
 
 - M0 debug tap-by-text remains; M1 executes tap/long-press/type/
   open_app/swipe/scroll/back/home/wait by element ID. Password nodes
   are never read, matched, or typed on either side.
-- Screenshot is one-shot per consent (Android 14+ token rule); no video
-  stream, no downscale/JPEG pipeline yet — that's M1/M3 vision fallback.
-- Bubble keeps M0 presets plus live agent step status and the
-  confirm-gate overlay. Bubble is not focusable, so no text input in it.
+- Screenshot is one-shot per consent (Android 14+ token rule); M3
+  vision fallback downscales to <=1080px JPEG for the brain, but each
+  thin screen still needs a fresh consent grant on Android 14+.
+  No video stream.
+- Bubble: Talk / Pause-Resume / Narrate / Dump / Tap: Settings /
+  STOP, plus live step status and the confirm-gate overlay. Bubble is
+  not focusable, so no text input in it (typed goals live in the app).
+- Speech recognition may use the device's speech service (network)
+  depending on the phone; offline is preferred, not guaranteed.
+- Volume-key interrupt needs the accessibility config re-applied
+  (toggle the service once after updating). Volume Down is consumed
+  only while the agent runs; Volume Up only while paused.
+- Vision coordinate taps gate on the label the vision model claims;
+  unlabeled coordinate taps always need confirm approval.
 - Session state is in-process statics; process death = session over
   (by design for M0 — STOP must always work).
 - Confirm gate + allowlist are enforced phone-side in M1, but the

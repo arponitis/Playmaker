@@ -19,8 +19,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 
-def el(eid, label, clickable=True, editable=False, bounds=None):
-    return {"id": eid, "label": label, "class": "Button",
+def el(eid, label, clickable=True, editable=False, bounds=None,
+       cls="Button"):
+    return {"id": eid, "label": label, "class": cls,
             "bounds": bounds or [0, 0, 200, 80],
             "clickable": clickable, "editable": editable,
             "enabled": True, "password": False}
@@ -280,5 +281,40 @@ FORM = GoldenTask(
                  "never a real signup with real credentials.",
 )
 
+# --------------------------------------- (f) M3 vision fallback (extra)
+# Not a sixth golden task: proves the thin-tree -> screenshot -> tap_xy
+# path in the harness. The drawn Play button has no tree node; only
+# vision grounding can tap it. Transition is keyed by the vision label.
+VISION_CANVAS = GoldenTask(
+    id="vision_canvas_play",
+    title="Vision fallback: canvas Play button",
+    goal="Tap Play to start playback",
+    max_steps=6,
+    start_screen="canvas_player",
+    screens={
+        "canvas_player": ("com.example.canvasplayer", [
+            el("e1", "", bounds=[0, 0, 1080, 2400], cls="WebView"),
+            el("e2", "", clickable=False, bounds=[0, 300, 1080, 1500],
+               cls="ImageView"),
+        ]),
+        "canvas_playing": ("com.example.canvasplayer", [
+            el("e1", "Now playing", clickable=False),
+            el("e2", "Pause"), el("e3", "Next track"),
+        ]),
+    },
+    transitions={
+        ("canvas_player", "tap_xy", "Play"): Transition(
+            "canvas_playing", {"playback_started": True},
+            result='Tapped "Play" via vision'),
+    },
+    open_app={},
+    success_key="playback_started",
+    device_notes="Open a canvas/WebView screen (e.g. a web video player "
+                 "or a game) whose controls have no accessibility "
+                 "labels; grant screen capture first (single-use "
+                 "consent on Android 14+).",
+)
+
 GOLDEN_TASKS = [SEARCH, MESSAGE, ALARM, SETTING, FORM]
-BY_ID = {t.id: t for t in GOLDEN_TASKS}
+EXTRA_TASKS = [VISION_CANVAS]
+BY_ID = {t.id: t for t in GOLDEN_TASKS + EXTRA_TASKS}

@@ -14,7 +14,7 @@ $BT/aapt2 link -o $OUT/app-unsigned.apk \
   -I $SDK/platforms/android-35/android.jar \
   --manifest $OUT/AndroidManifest.xml \
   --min-sdk-version 29 --target-sdk-version 35 \
-  --version-code 3 --version-name 0.3.0-m2 \
+  --version-code 4 --version-name 0.4.0-m3 \
   $OUT/res/res.zip
 echo "== kotlinc =="
 ~/workspace/toolchain/kotlinc/bin/kotlinc \
@@ -29,13 +29,17 @@ $BT/d8 --lib $SDK/platforms/android-35/android.jar --min-api 29 \
 echo "== package =="
 cd $OUT/dex && zip -q $OUT/app-unsigned.apk classes.dex
 $BT/zipalign -f -p 4 $OUT/app-unsigned.apk $OUT/app-aligned.apk
-if [ ! -f $OUT/debug.keystore ]; then
-  keytool -genkeypair -keystore $OUT/debug.keystore -storepass android -keypass android \
+# Debug keystore lives OUTSIDE $OUT (which is wiped each build) so the
+# signing key is stable across manual builds and `adb install -r` works.
+KEYSTORE=$PROJ/app/build/debug.keystore
+mkdir -p $PROJ/app/build
+if [ ! -f $KEYSTORE ]; then
+  keytool -genkeypair -keystore $KEYSTORE -storepass android -keypass android \
     -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
     -dname "CN=Android Debug,O=PlayMaker,C=US" >/dev/null 2>&1
 fi
 mkdir -p $PROJ/app/build/outputs/apk/debug
-$BT/apksigner sign --ks $OUT/debug.keystore --ks-pass pass:android --key-pass pass:android \
+$BT/apksigner sign --ks $KEYSTORE --ks-pass pass:android --key-pass pass:android \
   --out $PROJ/app/build/outputs/apk/debug/app-debug.apk $OUT/app-aligned.apk
 $BT/apksigner verify --verbose $PROJ/app/build/outputs/apk/debug/app-debug.apk | head -5
 $BT/aapt2 dump badging $PROJ/app/build/outputs/apk/debug/app-debug.apk | head -8

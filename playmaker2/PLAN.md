@@ -148,4 +148,19 @@ not benchmarks from papers. Re-run on every model/prompt change (M2 evals).
   baseline committed — harness proof only, NOT model quality.
   Real-device exit (≥80% ×10 each, median <2s/step, Ollama on M3)
   pending his run; runbook in `playmaker2/evals/README.md`.
-- Next: M3 Skydive feel (voice, highlight, vision fallback).
+- **M3 built 2026-12-28**: Skydive feel — voice push-to-talk from the
+  bubble (SpeechRecognizer; typed-goal fallback), spoken step narration
+  (TTS, mutable/persisted, brain-generated + phone-mirror redaction so
+  passwords/OTPs/typed text are never spoken), pre-tap highlight ring
+  (~350ms, configurable, coordinate taps included), interrupt (bubble
+  Pause/Resume + volume-down pause / volume-up resume; in-flight step
+  cancelled, resume re-plans from a fresh observation), Tier-2 vision
+  fallback (brain thin-tree heuristic -> screenshot_request ->
+  MediaProjection one-shot -> OpenAI-compatible vision backend,
+  GUI-Owl-1.5-4B default / MiMo-VL-7B configurable; `tap_xy` 0-1000;
+  vision steps counted in trace + eval report, >20% budget flag).
+  Brain tests 40, eval tests 18 (incl. simulated thin-canvas task
+  completing via mock vision) pass; APK 0.4.0-m3. On-device M3 exit
+  (hands-free goal, watch highlight, grab control, thin-tree app)
+  pending his run; checklist in `playmaker2/README.md`.
+- Next: M4 hardening / product decision.

@@ -28,11 +28,17 @@ import android.widget.Toast
  */
 class MainActivity : Activity() {
 
+    companion object {
+        const val EXTRA_REQUEST_MIC = "request_mic"
+    }
+
     private lateinit var statusView: TextView
     private lateinit var logView: TextView
     private lateinit var tapInput: EditText
+    private lateinit var goalInput: EditText
 
     private val projectionRequestCode = 2001
+    private val micRequestCode = 2003
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -53,7 +59,7 @@ class MainActivity : Activity() {
             this.text = text; setOnClickListener { action() }
         }
 
-        add(label("PlayMaker 2.0 — M1 agent loop", 22f))
+        add(label("PlayMaker 2.0 — M3 Skydive feel", 22f))
         statusView = label("")
         add(statusView)
 
@@ -66,6 +72,10 @@ class MainActivity : Activity() {
                 Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                 Uri.parse("package:$packageName")
             ))
+        })
+        add(button("Grant microphone (voice push-to-talk)") {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO),
+                micRequestCode)
         })
         add(button("Grant screen capture (MediaProjection)") {
             val manager = getSystemService(MediaProjectionManager::class.java)
@@ -96,7 +106,7 @@ class MainActivity : Activity() {
                 AgentClient.DEFAULT_BRAIN_URL))
         }
         add(brainUrlInput)
-        val goalInput = EditText(this).apply {
+        goalInput = EditText(this).apply {
             hint = "Goal, e.g. Open Clock and set a 7am alarm"
             setText("Open Clock and set a 7am alarm")
         }
@@ -106,10 +116,46 @@ class MainActivity : Activity() {
             setText(prefs.getString(AgentClient.KEY_ALLOWLIST, ""))
         }
         add(allowlistInput)
+        add(button("🎤 Speak goal (fills the goal field)") {
+            if (!VoiceInput.hasMicPermission(this)) {
+                requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO),
+                    micRequestCode)
+            } else if (!VoiceInput.isAvailable(this)) {
+                log("No speech recognizer on this device — type the goal")
+            } else {
+                SessionService.instance?.promoteForMic()
+                log("Listening… say your goal")
+                VoiceInput.start(this,
+                    onPartial = { log("🎤 $it") },
+                    onResult = { goal ->
+                        goalInput.setText(goal)
+                        log("Heard: $goal — tap Run goal")
+                    },
+                    onError = { log(it) })
+            }
+        })
+        val highlightInput = EditText(this).apply {
+            hint = "Pre-tap highlight ms (350 default, 0 = off)"
+            setText(prefs.getLong(AgentClient.KEY_HIGHLIGHT_MS,
+                AgentClient.DEFAULT_HIGHLIGHT_MS).toString())
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+        }
+        add(highlightInput)
+        add(button("Toggle spoken narration (currently " +
+            if (Narrator.isEnabled(this)) "ON)" else "OFF)") {
+            val enabled = !Narrator.isEnabled(this)
+            Narrator.setEnabled(this, enabled)
+            log("Narration ${if (enabled) "on" else "off"}")
+            refreshStatus()
+            SessionService.instance?.refreshBubbleButtons()
+        })
         add(button("Run goal (needs session + brain)") {
             prefs.edit()
                 .putString(AgentClient.KEY_BRAIN_URL, brainUrlInput.text.toString().trim())
                 .putString(AgentClient.KEY_ALLOWLIST, allowlistInput.text.toString().trim())
+                .putLong(AgentClient.KEY_HIGHLIGHT_MS,
+                    highlightInput.text.toString().trim().toLongOrNull()
+                        ?: AgentClient.DEFAULT_HIGHLIGHT_MS)
                 .apply()
             if (!SessionService.running) {
                 log("Start the session first (bubble = confirm gate + STOP)")
@@ -127,6 +173,13 @@ class MainActivity : Activity() {
         })
         add(button("Stop agent") {
             AgentClient.stop(); log("Agent stopped")
+        })
+        add(button("Pause / Resume agent") {
+            when {
+                !AgentClient.running -> log("No agent running")
+                AgentClient.paused -> { AgentClient.resume(); log("Resumed") }
+                else -> { AgentClient.pause(); log("Paused — you have control") }
+            }
         })
 
         add(label("4. Debug actions", 18f))
@@ -174,6 +227,25 @@ class MainActivity : Activity() {
         ) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2002)
         }
+        if (intent?.getBooleanExtra(EXTRA_REQUEST_MIC, false) == true &&
+            !VoiceInput.hasMicPermission(this)) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO),
+                micRequestCode)
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int, permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == micRequestCode) {
+            val granted = grantResults.firstOrNull() ==
+                PackageManager.PERMISSION_GRANTED
+            log(if (granted) "Microphone granted — bubble Talk is ready"
+                else "Microphone denied — typed goals still work")
+            refreshStatus()
+        }
     }
 
     override fun onResume() {
@@ -209,6 +281,9 @@ class MainActivity : Activity() {
             appendLine("${mark(isAccessibilityEnabled())} Accessibility service")
             appendLine("${mark(Settings.canDrawOverlays(this@MainActivity))} Overlay permission")
             appendLine("${mark(Screenshotter.hasConsent)} Screen capture consent (single-use on Android 14+)")
+            appendLine("${mark(VoiceInput.hasMicPermission(this@MainActivity))} Microphone permission")
+            appendLine("${mark(VoiceInput.isAvailable(this@MainActivity))} Speech recognizer available")
+            appendLine("${mark(Narrator.isEnabled(this@MainActivity))} Spoken narration")
             appendLine("${mark(SessionService.running)} Session / bubble running")
         }
     }

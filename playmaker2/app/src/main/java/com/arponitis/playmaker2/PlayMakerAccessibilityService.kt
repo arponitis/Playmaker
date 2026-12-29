@@ -9,6 +9,9 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
+import android.util.DisplayMetrics
+import android.view.KeyEvent
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import org.json.JSONArray
@@ -46,7 +49,36 @@ class PlayMakerAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 
-    override fun onInterrupt() { /* required override; nothing to interrupt in M0 */ }
+    override fun onInterrupt() { /* required override */ }
+
+    /**
+     * M3 volume-key interrupt (needs flagRequestFilterKeyEvents +
+     * canRequestFilterKeyEvents in the service config; after updating
+     * the app you may need to toggle the accessibility service off/on
+     * once for Android to apply the new config).
+     *
+     * While the agent runs: Volume Down = pause/take over (consumed),
+     * Volume Up = resume (consumed only when paused, so normal volume
+     * control is untouched otherwise).
+     */
+    override fun onKeyEvent(event: KeyEvent): Boolean {
+        if (!AgentClient.running || event.action != KeyEvent.ACTION_DOWN) {
+            return false
+        }
+        return when (event.keyCode) {
+            KeyEvent.KEYCODE_VOLUME_DOWN -> {
+                if (!AgentClient.paused) AgentClient.pause()
+                true
+            }
+            KeyEvent.KEYCODE_VOLUME_UP -> {
+                if (AgentClient.paused) {
+                    AgentClient.resume()
+                    true
+                } else false
+            }
+            else -> false
+        }
+    }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         // M0 only logs window changes; the agent loop (M1) subscribes here.
@@ -277,6 +309,26 @@ class PlayMakerAccessibilityService : AccessibilityService() {
                 } else {
                     gestureAtTarget(target, longPress = kind == "long_press", label)
                 }
+            }
+            "tap_xy", "long_press_xy" -> {
+                // M3 vision grounding: normalized 0-1000 -> pixels.
+                val wm = getSystemService(WindowManager::class.java)
+                val metrics = DisplayMetrics()
+                @Suppress("DEPRECATION")
+                wm.defaultDisplay.getRealMetrics(metrics)
+                val x = action.optInt("x") / 1000f * metrics.widthPixels
+                val y = action.optInt("y") / 1000f * metrics.heightPixels
+                val label = action.optString("label").ifBlank { "screen point" }
+                val path = Path().apply { moveTo(x, y) }
+                val gesture = GestureDescription.Builder()
+                    .addStroke(GestureDescription.StrokeDescription(
+                        path, 0, if (kind == "long_press_xy") 600 else 60))
+                    .build()
+                if (dispatchGesture(gesture, null, null))
+                    "${if (kind == "long_press_xy") "Long-pressed" else "Tapped"} " +
+                        "\"$label\" at (${action.optInt("x")}, " +
+                        "${action.optInt("y")}) via vision"
+                else "Vision gesture dispatch failed for \"$label\""
             }
             "type" -> {
                 val node = findTargetNode(target)
