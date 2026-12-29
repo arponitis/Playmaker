@@ -182,4 +182,16 @@ not benchmarks from papers. Re-run on every model/prompt change (M2 evals).
   Play Store (Accessibility policy). On-device M4 exit (pairing,
   expiry, kill switch, injection screen, Tier-0 offline) pending his
   run; checklist in `playmaker2/README.md`.
-- Next: M5 showcase/release.
+- **M5 built 2026-12-28**: showcase/release — top-level repo README
+  rewritten (2.0 hero: thesis, mermaid architecture, Tier 0-3 model
+  routing, latency budget as target, simulated evals labeled
+  SIMULATED with device exit bars pending, safety summary,
+  quickstart, milestone table, honest maturity label; 1.0 2022
+  writeup preserved below), `playmaker2/docs/DEMO.md` (90-second
+  script, recording checklist, GIF shot list),
+  `playmaker2/docs/RELEASE.md` (signed APK process, versioning,
+  GitHub release checklist, sideload instructions, Play Store
+  policy risk, topics/description), `playmaker2/CHANGELOG.md`
+  M0-M5. Tests brain 62 + evals 26 pass; APK 0.6.0-m5 (version bump
+  only). Next is his: merge PRs #1-#6 in order, device checklists
+  M1-M4, bake-off on M3, record demo, cut first release.
