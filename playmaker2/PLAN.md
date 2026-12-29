@@ -139,4 +139,13 @@ not benchmarks from papers. Re-run on every model/prompt change (M2 evals).
   Brain tests incl. simulated-phone Clock-alarm over real socket pass;
   on-device M1 exit run pending. Bake-off harness ready
   (`brain/bakeoff.py`); no model numbers yet — run on the M3.
-- Next: M2 golden tasks + evals.
+- **M2 built 2026-12-28**: five golden tasks as data
+  (`playmaker2/evals/tasks.py` — search, message+confirm gate, alarm,
+  setting toggle, form), simulated phone with phone-side confirm-gate
+  enforcement (deny stops the action, tested), eval runner CLI
+  (N runs/task, success/steps/latency/invalid-actions, JSON+markdown,
+  regression gate vs baseline). Simulated mock run: 50/50 (10/task),
+  baseline committed — harness proof only, NOT model quality.
+  Real-device exit (≥80% ×10 each, median <2s/step, Ollama on M3)
+  pending his run; runbook in `playmaker2/evals/README.md`.
+- Next: M3 Skydive feel (voice, highlight, vision fallback).

@@ -1,4 +1,4 @@
-# PlayMaker 2.0 — M1 agent loop
+# PlayMaker 2.0 — M2 golden tasks + evals
 
 Android full-control phone agent, successor to the 2022 Playmaker gesture
 project. M0 proved the hands (tree dump, tap-by-text, overlay bubble,
@@ -6,8 +6,15 @@ screenshot) — **verified on device 2026-12-28**. M1 adds the brain:
 a stdlib-only Python agent loop in `brain/` (compaction, action DSL,
 verifier, traces, pluggable open-model backend) talking WebSocket to
 the phone, which executes actions by element ID behind a confirm gate
-and app allowlist. See `PLAN.md` for the roadmap (M2 evals next) and
-`brain/README.md` for brain setup.
+and app allowlist. M2 adds the reliability layer: five golden tasks
+as data in `evals/` (search, message + confirm gate, alarm, setting
+toggle, form fill), a simulated phone that enforces the confirm gate
+phone-side (Deny stops the action — tested), and an eval runner with
+a regression gate. Simulated mock run: 50/50 over 10 runs/task,
+baseline committed in `evals/results/` — harness proof, not model
+quality; real numbers need the Ollama model on the M3 + device runs
+(runbook: `evals/README.md`). See `PLAN.md` for the roadmap (M3 next)
+and `brain/README.md` for brain setup.
 
 Package: `com.arponitis.playmaker2` · compileSdk/targetSdk 35 ·
 minSdk 29 (Android 10; everything M0 needs is mature there, Android 14+
