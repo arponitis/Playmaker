@@ -10,13 +10,25 @@
          itself and add mediaProjection only while capturing (see SessionService). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <!-- M1: WebSocket to the brain on the LAN (ws://, cleartext) -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <!-- Runtime permission on Android 13+ for the FGS notification -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- Package visibility (Android 11+): let open_app resolve launcher
+         labels like "Clock" without QUERY_ALL_PACKAGES. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
 
     <application
         android:label="PlayMaker 2.0"
         android:theme="@android:style/Theme.Material.NoActionBar"
         android:allowBackup="false"
+        android:usesCleartextTraffic="true"
         tools:targetApi="35">
 
         <activity

@@ -57,6 +57,7 @@ class SessionService : Service() {
     private var windowManager: WindowManager? = null
     private var bubble: View? = null
     private var statusView: TextView? = null
+    private var confirmView: View? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -71,6 +72,8 @@ class SessionService : Service() {
     }
 
     override fun onDestroy() {
+        AgentClient.stop()
+        hideConfirm()
         running = false
         if (instance === this) instance = null
         hideBubble()
@@ -148,7 +151,7 @@ class SessionService : Service() {
         root.addView(Button(this).apply {
             text = "STOP"
             setTextColor(Color.RED)
-            setOnClickListener { stopSelf() }
+            setOnClickListener { AgentClient.stop(); stopSelf() }
         })
 
         val params = WindowManager.LayoutParams(
@@ -189,6 +192,75 @@ class SessionService : Service() {
         bubble?.let { try { windowManager?.removeView(it) } catch (_: Exception) {} }
         bubble = null
         statusView = null
+    }
+
+
+    // ------------------------------------------------- M1: agent status
+
+    /** Status line updates from the agent loop (any thread). */
+    fun setAgentStatus(text: String) {
+        statusView?.post { setStatus(text) }
+    }
+
+    /**
+     * Confirm-gate overlay: Approve / Deny for a consequential action.
+     * Shown over the target app; [callback] fires exactly once.
+     * Fails closed in AgentClient on timeout / no session.
+     */
+    fun showConfirm(description: String, callback: (Boolean) -> Unit) {
+        val wm = windowManager ?: getSystemService(WindowManager::class.java)
+            .also { windowManager = it }
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.argb(245, 40, 24, 24))
+            setPadding(40, 32, 40, 32)
+        }
+        root.addView(TextView(this).apply {
+            text = "PlayMaker wants to:\n$description"
+            setTextColor(Color.WHITE)
+            textSize = 16f
+        })
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        var answered = false
+        fun answer(yes: Boolean) {
+            if (answered) return
+            answered = true
+            hideConfirm()
+            callback(yes)
+        }
+        row.addView(Button(this).apply {
+            text = "Approve"
+            setOnClickListener { answer(true) }
+        })
+        row.addView(Button(this).apply {
+            text = "Deny"
+            setTextColor(Color.RED)
+            setOnClickListener { answer(false) }
+        })
+        root.addView(row)
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.CENTER }
+        // Overlay windows must be added on the main thread.
+        android.os.Handler(mainLooper).post {
+            hideConfirm()
+            confirmView = root
+            try { wm.addView(root, params) } catch (_: Exception) { callback(false) }
+        }
+    }
+
+    fun hideConfirm() {
+        val view = confirmView ?: return
+        confirmView = null
+        android.os.Handler(mainLooper).post {
+            try { windowManager?.removeView(view) } catch (_: Exception) {}
+        }
     }
 
     private fun setStatus(text: String) {

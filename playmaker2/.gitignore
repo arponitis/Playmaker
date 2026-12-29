@@ -2,3 +2,6 @@ local.properties
 .gradle/
 app/build/
 build/
+brain/traces/
+__pycache__/
+*.pyc

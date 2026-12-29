@@ -53,7 +53,7 @@ class MainActivity : Activity() {
             this.text = text; setOnClickListener { action() }
         }
 
-        add(label("PlayMaker 2.0 — M0 skeleton", 22f))
+        add(label("PlayMaker 2.0 — M1 agent loop", 22f))
         statusView = label("")
         add(statusView)
 
@@ -87,7 +87,49 @@ class MainActivity : Activity() {
             SessionService.stop(this); log("Session stopped"); refreshStatus()
         })
 
-        add(label("3. Debug actions", 18f))
+
+        add(label("3. Agent (M1)", 18f))
+        val prefs = getSharedPreferences(AgentClient.PREFS, MODE_PRIVATE)
+        val brainUrlInput = EditText(this).apply {
+            hint = "Brain URL, e.g. ws://192.168.1.10:8765/session"
+            setText(prefs.getString(AgentClient.KEY_BRAIN_URL,
+                AgentClient.DEFAULT_BRAIN_URL))
+        }
+        add(brainUrlInput)
+        val goalInput = EditText(this).apply {
+            hint = "Goal, e.g. Open Clock and set a 7am alarm"
+            setText("Open Clock and set a 7am alarm")
+        }
+        add(goalInput)
+        val allowlistInput = EditText(this).apply {
+            hint = "App allowlist (comma-separated, empty = all apps)"
+            setText(prefs.getString(AgentClient.KEY_ALLOWLIST, ""))
+        }
+        add(allowlistInput)
+        add(button("Run goal (needs session + brain)") {
+            prefs.edit()
+                .putString(AgentClient.KEY_BRAIN_URL, brainUrlInput.text.toString().trim())
+                .putString(AgentClient.KEY_ALLOWLIST, allowlistInput.text.toString().trim())
+                .apply()
+            if (!SessionService.running) {
+                log("Start the session first (bubble = confirm gate + STOP)")
+            } else if (PlayMakerAccessibilityService.instance == null) {
+                log("Accessibility service is OFF")
+            } else {
+                logView.text = ""
+                AgentClient.runGoal(this, goalInput.text.toString().trim(),
+                    brainUrlInput.text.toString().trim()) { line ->
+                    runOnUiThread {
+                        logView.text = (logView.text.toString() + "\n" + line).trim()
+                    }
+                }
+            }
+        })
+        add(button("Stop agent") {
+            AgentClient.stop(); log("Agent stopped")
+        })
+
+        add(label("4. Debug actions", 18f))
         tapInput = EditText(this).apply {
             hint = "Text to tap, e.g. Settings"
             setText("Settings")
