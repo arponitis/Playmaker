@@ -1,10 +1,13 @@
-# PlayMaker 2.0 — M0 skeleton
+# PlayMaker 2.0 — M1 agent loop
 
 Android full-control phone agent, successor to the 2022 Playmaker gesture
-project. M0 proves the hands: accessibility tree dump, tap-by-text, overlay
-bubble with STOP, foreground session service, MediaProjection consent +
-one-shot screenshot. **No model, no network in M0.** See `PLAN.md` for the
-full roadmap (M1 agent loop, M2 evals, M3 voice/overlay feel).
+project. M0 proved the hands (tree dump, tap-by-text, overlay bubble,
+screenshot) — **verified on device 2026-12-28**. M1 adds the brain:
+a stdlib-only Python agent loop in `brain/` (compaction, action DSL,
+verifier, traces, pluggable open-model backend) talking WebSocket to
+the phone, which executes actions by element ID behind a confirm gate
+and app allowlist. See `PLAN.md` for the roadmap (M2 evals next) and
+`brain/README.md` for brain setup.
 
 Package: `com.arponitis.playmaker2` · compileSdk/targetSdk 35 ·
 minSdk 29 (Android 10; everything M0 needs is mature there, Android 14+
@@ -73,16 +76,39 @@ Open **PlayMaker 2.0**; the status block at the top tracks each grant.
 Screenshot check (optional): grant screen capture, start the session, then
 "Take one screenshot" in the app → `files/screenshot-latest.png`.
 
+## M1 exit test — "Open Clock and set a 7am alarm"
+
+1. On the brain machine (M3 or any LAN machine):
+   `cd playmaker2/brain && python3 run_brain.py --backend mock`
+   (mock = deterministic, no model; swap in `--backend openai` +
+   Ollama model for the real-model run — see `brain/README.md`).
+2. Install the M1 APK over M0 (`adb install -r ...`, same signing key
+   family; if Android refuses, uninstall first and re-grant).
+3. Grant Accessibility + Overlay (if reinstalling), tap **Start session**.
+4. Brain URL: `ws://<brain-machine-LAN-IP>:8765/session`.
+   Goal is prefilled. Optionally set an allowlist (e.g. `clock`).
+5. **Run goal**. Watch steps in the app log + bubble; the brain prints
+   each action and writes `brain/traces/trace-*.jsonl`.
+   ✅ Pass: Clock opens, alarm flow completes, log ends
+   `✅ Done: 7:00 AM alarm is set`, and a 7:00 AM alarm exists.
+6. Confirm-gate check (optional): goal that taps a "Send"/"Delete"
+   label → overlay Approve/Deny appears; Deny must stop that action.
+
+Known M1 limits: ws:// only (no TLS), brain must be LAN-reachable,
+mock backend only scripts the alarm flow (+ label-match fallback),
+real-model quality is unmeasured until the bake-off runs on the M3.
+
 ## What's stubbed / known limitations
 
-- Tap-by-text only (exact-then-contains match, own package excluded,
-  password nodes never matched or dumped with contents). No typing UI yet
-  (`setText` exists in the service for M1), no swipe/scroll actions yet.
+- M0 debug tap-by-text remains; M1 executes tap/long-press/type/
+  open_app/swipe/scroll/back/home/wait by element ID. Password nodes
+  are never read, matched, or typed on either side.
 - Screenshot is one-shot per consent (Android 14+ token rule); no video
   stream, no downscale/JPEG pipeline yet — that's M1/M3 vision fallback.
-- Bubble presets are hardcoded ("Tap: Settings", "Dump tree"); agent steps
-  replace them in M1. Bubble is not focusable, so no text input in it.
+- Bubble keeps M0 presets plus live agent step status and the
+  confirm-gate overlay. Bubble is not focusable, so no text input in it.
 - Session state is in-process statics; process death = session over
   (by design for M0 — STOP must always work).
-- No app allowlist / confirm-before-send gates yet; nothing in M0 can send,
-  pay, or delete — it can only tap what you tell it to tap.
+- Confirm gate + allowlist are enforced phone-side in M1, but the
+  gate is label-based: a consequential button with an innocuous label
+  ("OK" on a payment sheet) will not trip it. M4 hardening item.

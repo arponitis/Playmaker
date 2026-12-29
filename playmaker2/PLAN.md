@@ -128,3 +128,15 @@ Record 200 real step-decisions from golden tasks (tree + screenshot + gold
 action). Score each candidate: action accuracy, invalid-action rate,
 p50/p95 latency on the M3, memory. Pick Tier 1 and Tier 2 by numbers,
 not benchmarks from papers. Re-run on every model/prompt change (M2 evals).
+
+## Status
+- **M0 ✅ done, verified on device 2026-12-28** (PR #1).
+- **M1 built 2026-12-28**: stdlib Python brain (`playmaker2/brain/` —
+  WS server, compaction ≤~1200 tokens, DSL parse/validate, verifier
+  retry/re-plan/loop-stop, JSONL traces, OpenAI-compatible backend
+  defaulting to Ollama + deterministic mock), phone goal UI + WS
+  client + execute-by-element-ID + confirm gate + allowlist.
+  Brain tests incl. simulated-phone Clock-alarm over real socket pass;
+  on-device M1 exit run pending. Bake-off harness ready
+  (`brain/bakeoff.py`); no model numbers yet — run on the M3.
+- Next: M2 golden tasks + evals.
