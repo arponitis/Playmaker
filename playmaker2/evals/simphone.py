@@ -43,6 +43,11 @@ class SimulatedPhone:
             {**e, "label": self._render_label(e["label"])}
             for e in elements]}
 
+    def screenshot(self) -> dict:
+        """Fake screenshot payload in wire shape (M3 vision fallback)."""
+        return {"image_b64": "ZmFrZS1zY3JlZW5zaG90",
+                "image_mime": "image/jpeg", "width": 1080, "height": 2400}
+
     # ------------------------------------------------------------ execute
     def execute(self, msg: dict) -> tuple[dict, str]:
         action = msg["action"]
@@ -53,7 +58,11 @@ class SimulatedPhone:
         # Confirm gate, enforced phone-side like AgentClient.kt: trust
         # neither side alone.
         probe = Action(kind, element_id=action.get("element_id"),
+                       x=action.get("x"), y=action.get("y"),
+                       label=action.get("label"),
                        raw=action.get("raw", ""))
+        if kind in ("tap_xy", "long_press_xy"):
+            label = action.get("label") or ""
         if msg.get("needs_confirm") or needs_confirm(probe, target):
             approved = bool(self.confirm_policy(msg))
             self.gate_events.append(

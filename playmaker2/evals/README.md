@@ -33,7 +33,7 @@ cd playmaker2/evals
 python3 runner.py --runs 10 --backend mock \
     --out-json results/report-simulated.json \
     --out-md   results/report-simulated.md
-python3 -m unittest discover -s tests -v   # 14 tests incl. gate deny
+python3 -m unittest discover -s tests -v   # 18 tests incl. gate deny + vision
 ```
 
 Committed baseline: `results/baseline-simulated.json` (mock, 10/task,
@@ -102,7 +102,20 @@ expects, and re-run candidates against ~200 recorded decisions
 before swapping the Tier-1 model.
 
 Score sheet per task: successes/10, median steps, median + p95
-ms/step (from trace `latency_ms`), invalid actions, gate fires.
+ms/step (from trace `latency_ms`), invalid actions, gate fires,
+vision steps/fraction (M3; golden tasks should stay at 0 vision —
+the tree is enough there).
+
+M3 extra task (not a sixth golden task): `vision_canvas_play` proves
+the thin-tree -> screenshot -> `tap_xy` path against mock vision:
+
+```bash
+python3 runner.py --runs 10 --backend mock --task vision_canvas_play
+```
+
+Its single step is a vision step, so `vision_budget_exceeded` flags
+in the report — the >20% guard is a session-level signal, and a
+vision-only fixture exceeding it is the honest result.
 Exit bar: every task ≥8/10 and median <2000ms/step. Anything less is
 a prompt/compaction/model iteration, gated by the simulated suite
 above so a fix for one task can't silently break another.

@@ -9,6 +9,16 @@ Protocol (JSON text frames):
   brain -> phone  {"type":"done","summary":...} |
                   {"type":"fail","reason":...} |
                   {"type":"ask_user","question":...}
+M3 additions:
+  brain -> phone  {"type":"screenshot_request","reason":...,"thin":{...}}
+  phone -> brain  {"type":"screenshot","image_b64":...,"image_mime":...,
+                   "observation":{...},"last_result":...}
+  phone -> brain  {"type":"screenshot_unavailable","reason":...,
+                   "observation":{...}}
+  phone -> brain  {"type":"pause"} / {"type":"resume",
+                   "observation":{...},"last_result":...}
+Action/terminal messages carry "narration" (redacted, for phone TTS)
+and vision accounting (vision, vision_fraction, budget flag).
 Observation: {"package": "...", "elements": [compact...]} (phone) or
 {"package": "...", "tree": {nested}} (raw).
 """
@@ -28,8 +38,10 @@ class BrainServer(socketserver.ThreadingTCPServer):
     daemon_threads = True
     allow_reuse_address = True
 
-    def __init__(self, addr, backend_factory, trace_dir=None, max_steps=25):
+    def __init__(self, addr, backend_factory, trace_dir=None, max_steps=25,
+                 vision_factory=None):
         self.backend_factory = backend_factory
+        self.vision_factory = vision_factory
         self.trace_dir = trace_dir
         self.max_steps = max_steps
         super().__init__(addr, _Handler)
@@ -40,10 +52,7 @@ class _Handler(socketserver.BaseRequestHandler):
         if not self._handshake():
             return
         session_id = uuid.uuid4().hex[:8]
-        session = AgentSession(
-            backend=self.server.backend_factory(),
-            max_steps=self.server.max_steps,
-            trace=TraceRecorder(self.server.trace_dir, session_id))
+        session = self._new_session(session_id)
         reader = FrameReader(self.rfile)
         print(f"[brain] phone connected, session {session_id}")
         try:
@@ -61,15 +70,19 @@ class _Handler(socketserver.BaseRequestHandler):
                     self._send_json(reply)
                     if reply["type"] in ("done", "fail", "ask_user"):
                         # Keep socket open; phone may start a new goal.
-                        session = AgentSession(
-                            backend=self.server.backend_factory(),
-                            max_steps=self.server.max_steps,
-                            trace=TraceRecorder(
-                                self.server.trace_dir,
-                                uuid.uuid4().hex[:8]))
+                        session = self._new_session(
+                            uuid.uuid4().hex[:8])
         except (ConnectionError, BrokenPipeError, OSError):
             pass
         print(f"[brain] session {session_id} disconnected")
+
+    def _new_session(self, session_id: str) -> AgentSession:
+        return AgentSession(
+            backend=self.server.backend_factory(),
+            vision_backend=(self.server.vision_factory()
+                            if self.server.vision_factory else None),
+            max_steps=self.server.max_steps,
+            trace=TraceRecorder(self.server.trace_dir, session_id))
 
     def _dispatch(self, session: AgentSession, payload: bytes) -> dict | None:
         try:
@@ -83,6 +96,18 @@ class _Handler(socketserver.BaseRequestHandler):
         elif msg.get("type") == "observation":
             reply = session.observe(msg.get("observation") or {},
                                     msg.get("last_result", ""))
+        elif msg.get("type") == "screenshot":
+            reply = session.observe_screenshot(
+                msg.get("image_b64", ""), msg.get("image_mime", "image/jpeg"),
+                msg.get("observation"), msg.get("last_result", ""))
+        elif msg.get("type") == "screenshot_unavailable":
+            reply = session.screenshot_unavailable(
+                msg.get("reason", "unknown"), msg.get("observation") or {})
+        elif msg.get("type") == "pause":
+            reply = session.pause()
+        elif msg.get("type") == "resume":
+            reply = session.resume(msg.get("observation") or {},
+                                   msg.get("last_result", ""))
         elif msg.get("type") == "ping":
             return {"type": "pong"}
         else:
@@ -128,7 +153,8 @@ class _Handler(socketserver.BaseRequestHandler):
 
 
 def serve(host: str, port: int, backend_factory, trace_dir=None,
-          max_steps: int = 25) -> BrainServer:
-    server = BrainServer((host, port), backend_factory, trace_dir, max_steps)
+          max_steps: int = 25, vision_factory=None) -> BrainServer:
+    server = BrainServer((host, port), backend_factory, trace_dir,
+                         max_steps, vision_factory=vision_factory)
     print(f"[brain] listening ws://{host}:{port}/session")
     return server

@@ -14,6 +14,9 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Runtime permission on Android 13+ for the FGS notification -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- M3 voice push-to-talk (SpeechRecognizer) -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
 
     <!-- Package visibility (Android 11+): let open_app resolve launcher
          labels like "Clock" without QUERY_ALL_PACKAGES. -->
@@ -21,6 +24,10 @@
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <!-- M3: SpeechRecognizer service visibility (Android 11+) -->
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
         </intent>
     </queries>
 
@@ -59,7 +66,7 @@
         <service
             android:name=".SessionService"
             android:exported="false"
-            android:foregroundServiceType="specialUse|mediaProjection">
+            android:foregroundServiceType="specialUse|mediaProjection|microphone">
             <!-- Required subtype declaration for specialUse on Android 14+ -->
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"

@@ -33,8 +33,11 @@ from playmaker_brain.agent import AgentSession, TraceRecorder  # noqa: E402
 from playmaker_brain.backends import MockBackend, OpenAICompatBackend  # noqa: E402
 from playmaker_brain.dsl import DslError, parse_action, validate_against  # noqa: E402
 
+from playmaker_brain.vision import (  # noqa: E402
+    MockVisionBackend, OpenAICompatVisionBackend)
+
 from simphone import SimulatedPhone  # noqa: E402
-from tasks import GOLDEN_TASKS  # noqa: E402
+from tasks import EXTRA_TASKS, GOLDEN_TASKS  # noqa: E402
 
 
 class CountingBackend:
@@ -54,6 +57,15 @@ class CountingBackend:
     def last_usage(self):
         return getattr(self.inner, "last_usage", None)
 
+    def decide_vision(self, ctx) -> str:
+        raw = self.inner.decide_vision(ctx)
+        self.calls += 1
+        try:
+            validate_against(parse_action(raw), ctx.elements)
+        except DslError:
+            self.invalid += 1
+        return raw
+
     def decide(self, ctx) -> str:
         raw = self.inner.decide(ctx)
         self.calls += 1
@@ -64,16 +76,26 @@ class CountingBackend:
         return raw
 
 
-def run_once(task, backend, confirm_policy=None) -> dict:
+def run_once(task, backend, confirm_policy=None, vision_backend=None) -> dict:
     """One task run through the real AgentSession loop, in-process."""
     counting = CountingBackend(backend)
     phone = SimulatedPhone(task, confirm_policy=confirm_policy)
     trace = TraceRecorder(None, f"eval-{task.id}")
-    session = AgentSession(backend=counting, max_steps=task.max_steps,
-                           trace=trace)
+    vision_counting = (CountingBackend(vision_backend)
+                       if vision_backend is not None else None)
+    session = AgentSession(backend=counting, vision_backend=vision_counting,
+                           max_steps=task.max_steps, trace=trace)
     t0 = time.monotonic()
     msg = session.start(task.goal, phone.observation())
-    while msg["type"] == "action":
+    screenshot_requests = 0
+    while msg["type"] in ("action", "screenshot_request"):
+        if msg["type"] == "screenshot_request":
+            screenshot_requests += 1
+            shot = phone.screenshot()
+            msg = session.observe_screenshot(
+                shot["image_b64"], shot["image_mime"],
+                phone.observation(), "screenshot captured (simulated)")
+            continue
         obs, result = phone.execute(msg)
         msg = session.observe(obs, result)
     wall_ms = (time.monotonic() - t0) * 1000
@@ -88,8 +110,17 @@ def run_once(task, backend, confirm_policy=None) -> dict:
         "success": bool(task.success(phone.state)
                         and msg["type"] == "done"),
         "steps": session.step,
-        "invalid_actions": counting.invalid,
-        "model_calls": counting.calls,
+        "invalid_actions": counting.invalid
+                           + (vision_counting.invalid
+                              if vision_counting else 0),
+        "model_calls": counting.calls
+                       + (vision_counting.calls if vision_counting else 0),
+        "vision_steps": session.vision_steps,
+        "vision_fraction": round(session.vision_steps / session.step, 3)
+                           if session.step else 0.0,
+        "vision_budget_exceeded": bool(
+            msg.get("vision_budget_exceeded")),
+        "screenshot_requests": screenshot_requests,
         "gate_events": phone.gate_events,
         "executed": phone.executed,
         "latency_ms_per_step": [round(x, 3) for x in latencies],
@@ -116,6 +147,12 @@ def summarize(task, runs: list[dict]) -> dict:
             else None,
         "invalid_actions": sum(r["invalid_actions"] for r in runs),
         "gate_fires": sum(len(r["gate_events"]) for r in runs),
+        "vision_steps": sum(r.get("vision_steps", 0) for r in runs),
+        "vision_fraction": round(
+            sum(r.get("vision_steps", 0) for r in runs)
+            / max(1, sum(r["steps"] for r in runs)), 3),
+        "vision_budget_exceeded_runs": sum(
+            1 for r in runs if r.get("vision_budget_exceeded")),
     }
 
 
@@ -155,8 +192,8 @@ def render_markdown(report: dict) -> str:
         f"{report['runs_per_task']} runs/task · {report['generated_at']}",
         "",
         "| Task | Success | Median steps | Median ms/step | "
-        "p95 ms/step | Invalid actions | Gate fires |",
-        "|---|---|---|---|---|---|---|",
+        "p95 ms/step | Invalid actions | Gate fires | Vision steps |",
+        "|---|---|---|---|---|---|---|---|",
     ]
     for t in report["tasks"]:
         lines.append(
@@ -164,7 +201,8 @@ def render_markdown(report: dict) -> str:
             f"{t['successes']}/{t['runs']} ({t['success_rate']:.0%}) | "
             f"{t['median_steps']} | {t['median_latency_ms']} | "
             f"{t['p95_latency_ms']} | {t['invalid_actions']} | "
-            f"{t['gate_fires']} |")
+            f"{t['gate_fires']} | {t.get('vision_steps', 0)} "
+            f"({t.get('vision_fraction', 0):.0%}) |")
     lines += [
         "",
         f"Overall success: **{report['overall_success_rate']:.0%}** "
@@ -186,7 +224,12 @@ def main(argv=None) -> int:
     p.add_argument("--model-url", default=None)
     p.add_argument("--model", default=None)
     p.add_argument("--task", action="append",
-                   help="task id (repeatable); default all five")
+                   help="task id (repeatable); default all five golden "
+                        "(extra M3 vision task: vision_canvas_play)")
+    p.add_argument("--vision-backend", choices=("mock", "openai", "none"),
+                   default=None,
+                   help="Tier-2 vision fallback (default: mock with "
+                        "--backend mock, openai with --backend openai)")
     p.add_argument("--out-json", default=None)
     p.add_argument("--out-md", default=None)
     p.add_argument("--baseline", default=None,
@@ -197,8 +240,9 @@ def main(argv=None) -> int:
     p.add_argument("--max-latency-regression-pct", type=float, default=50.0)
     args = p.parse_args(argv)
 
-    tasks = [t for t in GOLDEN_TASKS
-             if not args.task or t.id in args.task]
+    tasks = [t for t in GOLDEN_TASKS + EXTRA_TASKS
+             if (t.id in args.task if args.task
+                 else t in GOLDEN_TASKS)]
     if not tasks:
         print("no matching tasks", file=sys.stderr)
         return 2
@@ -209,9 +253,19 @@ def main(argv=None) -> int:
         return OpenAICompatBackend(base_url=args.model_url,
                                    model=args.model)
 
+    vision_kind = args.vision_backend or (
+        "mock" if args.backend == "mock" else "openai")
+
+    def make_vision():
+        if vision_kind == "mock":
+            return MockVisionBackend()
+        if vision_kind == "openai":
+            return OpenAICompatVisionBackend()
+        return None
+
     summaries, all_runs = [], {}
     for task in tasks:
-        runs = [run_once(task, make_backend())
+        runs = [run_once(task, make_backend(), vision_backend=make_vision())
                 for _ in range(args.runs)]
         all_runs[task.id] = runs
         summaries.append(summarize(task, runs))
@@ -223,6 +277,7 @@ def main(argv=None) -> int:
                  if args.backend == "mock" else
                  "MODEL-ON-SIMULATOR (real model, simulated phone)",
         "backend": args.backend,
+        "vision_backend": vision_kind,
         "model": args.model if args.backend == "openai" else "mock",
         "runs_per_task": args.runs,
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),

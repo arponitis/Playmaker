@@ -46,6 +46,21 @@ SCREENS = {
         el("e2", "AM"), el("e3", "PM"),
         el("e4", "Cancel"), el("e5", "OK"),
     ]),
+    # M3 thin-tree fixture: a canvas/WebView player. The tree is a shell
+    # (unlabeled WebView + ImageView); the drawn Play button exists only
+    # in pixels, so the brain must use vision grounding (tap_xy).
+    "canvas_player": ("com.example.canvasplayer", [
+        {"id": "e1", "label": "", "class": "WebView",
+         "bounds": [0, 0, 1080, 2400], "clickable": True,
+         "editable": False, "enabled": True, "password": False},
+        {"id": "e2", "label": "", "class": "ImageView",
+         "bounds": [0, 300, 1080, 1500], "clickable": False,
+         "editable": False, "enabled": True, "password": False},
+    ]),
+    "canvas_playing": ("com.example.canvasplayer", [
+        el("e1", "Now playing", clickable=False),
+        el("e2", "Pause"), el("e3", "Next track"),
+    ]),
     "alarm_list_set": ("com.google.android.deskclock", [
         el("e1", "Alarm", clickable=False),
         el("e2", "7:00 AM", clickable=False),
@@ -57,14 +72,19 @@ SCREENS = {
 class SimulatedPhone:
     """State machine: execute(action_msg) -> (observation, result_line)."""
 
-    def __init__(self):
-        self.screen = "launcher"
+    def __init__(self, screen="launcher"):
+        self.screen = screen
         self.executed: list[str] = []
 
     def observation(self) -> dict:
         package, elements = SCREENS[self.screen]
         return {"package": package,
                 "elements": [dict(e) for e in elements]}
+
+    def screenshot(self) -> dict:
+        """Fake screenshot payload (wire shape, not real pixels)."""
+        return {"image_b64": "ZmFrZS1zY3JlZW5zaG90",  # "fake-screenshot"
+                "image_mime": "image/jpeg", "width": 1080, "height": 2400}
 
     def execute(self, msg: dict) -> tuple[dict, str]:
         action = msg["action"]
@@ -94,6 +114,16 @@ class SimulatedPhone:
                 self.screen = nxt
                 return self.observation(), f'Clicked "{label}"'
             return self.observation(), f'Clicked "{label}" (no transition)'
+        if kind in ("tap_xy", "long_press_xy"):
+            x, y = action.get("x", -1), action.get("y", -1)
+            # Drawn Play button occupies roughly x 400-600, y 520-720
+            # in normalized 0-1000 coordinates.
+            if self.screen == "canvas_player" and \
+                    400 <= x <= 600 and 520 <= y <= 720:
+                self.screen = "canvas_playing"
+                return self.observation(), \
+                    f'Tapped "{action.get("label")}" at ({x}, {y}) via vision'
+            return self.observation(), f"Tapped ({x}, {y}) (no transition)"
         if kind == "home":
             self.screen = "launcher"
             return self.observation(), "Home"

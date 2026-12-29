@@ -31,8 +31,11 @@ class DslError(ValueError):
 
 @dataclass
 class Action:
-    kind: str                      # tap|long_press|type|open_app|swipe|scroll|back|home|wait|ask_user|done|fail
+    kind: str                      # tap|long_press|tap_xy|long_press_xy|type|open_app|swipe|scroll|back|home|wait|ask_user|done|fail
     element_id: str | None = None
+    x: int | None = None           # tap_xy: normalized 0-1000 (vision)
+    y: int | None = None
+    label: str | None = None       # tap_xy: visible label the vision model saw
     text: str | None = None        # type text / ask_user question / done summary / fail reason
     app: str | None = None         # open_app target (name or package)
     direction: str | None = None   # swipe/scroll
@@ -42,6 +45,7 @@ class Action:
     def to_dict(self) -> dict:
         return {k: v for k, v in {
             "kind": self.kind, "element_id": self.element_id,
+            "x": self.x, "y": self.y, "label": self.label,
             "text": self.text, "app": self.app,
             "direction": self.direction, "wait_ms": self.wait_ms,
             "raw": self.raw,
@@ -81,6 +85,20 @@ def parse_action(line: str) -> Action:
         if not ELEMENT_RE.match(eid):
             raise DslError(f"{verb} needs an element id like e12, got {rest!r}")
         return Action(kind, element_id=eid, raw=raw)
+
+    if verb in ("tap_xy", "long_press_xy"):
+        # Vision grounding: tap_xy 500 620 "Play" — label optional in
+        # syntax, but coordinate taps without one always confirm-gate
+        # (see needs_confirm): blind taps don't get a free pass.
+        m = re.match(r"^(\d{1,4})\s+(\d{1,4})(?:\s+(.+))?$", rest, re.DOTALL)
+        if not m:
+            raise DslError(
+                f'{verb} needs: {verb} x y "label" (x,y 0-1000), got {raw!r}')
+        x, y = int(m.group(1)), int(m.group(2))
+        if not (0 <= x <= 1000 and 0 <= y <= 1000):
+            raise DslError(f"{verb} coordinates must be 0-1000, got {x},{y}")
+        label = _unquote(m.group(3)) if m.group(3) else None
+        return Action(verb, x=x, y=y, label=label, raw=raw)
 
     if verb == "type":
         m = re.match(r"^(e\d+)\s+(.+)$", rest, re.DOTALL)
@@ -135,6 +153,11 @@ def validate_against(action: Action, elements: list[dict]) -> dict | None:
     Raises DslError when the model hallucinated an id or targets a
     password / disabled element.
     """
+    if action.kind in ("tap_xy", "long_press_xy"):
+        if action.x is None or action.y is None or \
+                not (0 <= action.x <= 1000 and 0 <= action.y <= 1000):
+            raise DslError("coordinate action out of range 0-1000")
+        return None
     if action.element_id is None:
         return None
     by_id = {e["id"]: e for e in elements}
@@ -155,6 +178,12 @@ def validate_against(action: Action, elements: list[dict]) -> dict | None:
 
 def needs_confirm(action: Action, element: dict | None) -> bool:
     """Consequential-action gate: send/pay/delete/purchase/login etc."""
+    if action.kind in ("tap_xy", "long_press_xy"):
+        # Vision tap: gate on the label the model claims to see; no
+        # label = blind coordinate tap = always confirm.
+        if not action.label:
+            return True
+        return bool(_CONFIRM_RE.search(action.label))
     if action.kind not in ("tap", "long_press", "type"):
         return False
     label = (element or {}).get("label") or ""
