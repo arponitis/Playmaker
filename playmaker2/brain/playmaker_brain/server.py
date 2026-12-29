@@ -1,7 +1,10 @@
 """Brain WebSocket server (stdlib socketserver, one thread per phone).
 
 Protocol (JSON text frames):
-  phone -> brain  {"type":"goal","goal":"...","observation":{...}}
+  phone -> brain  {"type":"goal","goal":"...","observation":{...},
+                   "allowlist":[...]}   (M4; narrows brain only)
+Handshake (M4): X-PlayMaker-Token header required when the brain is
+started with --token / PLAYMAKER_BRAIN_TOKEN (phone generates it).
   phone -> brain  {"type":"observation","observation":{...},
                    "last_result":"Clicked ..."}
   brain -> phone  {"type":"action","step":n,"action":{...},
@@ -24,7 +27,9 @@ Observation: {"package": "...", "elements": [compact...]} (phone) or
 """
 from __future__ import annotations
 
+import hmac
 import json
+import os
 import socketserver
 import time
 import uuid
@@ -39,11 +44,21 @@ class BrainServer(socketserver.ThreadingTCPServer):
     allow_reuse_address = True
 
     def __init__(self, addr, backend_factory, trace_dir=None, max_steps=25,
-                 vision_factory=None):
+                 vision_factory=None, token=None,
+                 trace_max_files=50, trace_max_days=14,
+                 max_session_s=0):
         self.backend_factory = backend_factory
         self.vision_factory = vision_factory
         self.trace_dir = trace_dir
         self.max_steps = max_steps
+        # M4 pairing: phone generates/shows the token; brain requires
+        # it in the WS handshake header when configured. Unset = LAN
+        # dev mode, loudly warned at startup (run_brain.py).
+        self.token = token if token is not None else os.environ.get(
+            "PLAYMAKER_BRAIN_TOKEN", "")
+        self.trace_max_files = trace_max_files
+        self.trace_max_days = trace_max_days
+        self.max_session_s = max_session_s
         super().__init__(addr, _Handler)
 
 
@@ -82,7 +97,10 @@ class _Handler(socketserver.BaseRequestHandler):
             vision_backend=(self.server.vision_factory()
                             if self.server.vision_factory else None),
             max_steps=self.server.max_steps,
-            trace=TraceRecorder(self.server.trace_dir, session_id))
+            max_session_s=self.server.max_session_s,
+            trace=TraceRecorder(self.server.trace_dir, session_id,
+                                max_files=self.server.trace_max_files,
+                                max_days=self.server.trace_max_days))
 
     def _dispatch(self, session: AgentSession, payload: bytes) -> dict | None:
         try:
@@ -91,6 +109,9 @@ class _Handler(socketserver.BaseRequestHandler):
             return {"type": "fail", "reason": "invalid JSON from phone"}
         t0 = time.monotonic()
         if msg.get("type") == "goal":
+            # Phone-supplied allowlist narrows the brain; nothing on
+            # the wire can widen phone policy or disable gates (M4).
+            session.allowlist = msg.get("allowlist") or []
             reply = session.start(msg.get("goal", ""),
                                   msg.get("observation") or {})
         elif msg.get("type") == "observation":
@@ -135,6 +156,14 @@ class _Handler(socketserver.BaseRequestHandler):
             if ":" in line:
                 k, v = line.split(":", 1)
                 headers[k.strip().lower()] = v.strip()
+        expected = getattr(self.server, "token", "")
+        if expected:
+            offered = headers.get("x-playmaker-token", "")
+            if not hmac.compare_digest(offered, expected):
+                self.request.sendall(
+                    b"HTTP/1.1 401 Unauthorized\r\n\r\n")
+                print("[brain] rejected connection: bad/missing token")
+                return False
         key = headers.get("sec-websocket-key")
         if not key:
             self.request.sendall(b"HTTP/1.1 400 Bad Request\r\n\r\n")
@@ -153,8 +182,13 @@ class _Handler(socketserver.BaseRequestHandler):
 
 
 def serve(host: str, port: int, backend_factory, trace_dir=None,
-          max_steps: int = 25, vision_factory=None) -> BrainServer:
+          max_steps: int = 25, vision_factory=None, token=None,
+          trace_max_files=50, trace_max_days=14,
+          max_session_s=0) -> BrainServer:
     server = BrainServer((host, port), backend_factory, trace_dir,
-                         max_steps, vision_factory=vision_factory)
+                         max_steps, vision_factory=vision_factory,
+                         token=token, trace_max_files=trace_max_files,
+                         trace_max_days=trace_max_days,
+                         max_session_s=max_session_s)
     print(f"[brain] listening ws://{host}:{port}/session")
     return server

@@ -53,7 +53,13 @@ object Screenshotter {
         resultData = null
     }
 
-    /** Capture one frame to filesDir/screenshot-latest.png. */
+    /**
+     * Debug capture. M4: in-memory only by default — the frame is
+     * discarded after reporting dimensions unless the user enabled
+     * "persist screenshots" in the app Security section, in which
+     * case it lands in filesDir/screenshot-latest.png. The vision
+     * path ([captureForVision]) never persists.
+     */
     fun captureOnce(
         context: Context,
         promoteToMediaProjectionFgs: () -> Unit,
@@ -62,6 +68,14 @@ object Screenshotter {
         captureBitmap(context, promoteToMediaProjectionFgs) { bitmap, message ->
             if (bitmap == null) {
                 callback(message)
+            } else if (!Policy.persistScreenshots(context)) {
+                try {
+                    callback("Screenshot captured in memory only " +
+                        "(${bitmap.width}x${bitmap.height}); not saved " +
+                        "(enable persist in Security to keep it)")
+                } finally {
+                    bitmap.recycle()
+                }
             } else {
                 try {
                     val file = File(context.filesDir, "screenshot-latest.png")

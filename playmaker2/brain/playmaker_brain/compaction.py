@@ -81,6 +81,26 @@ def render(elements: list[dict]) -> str:
     return "\n".join(lines)
 
 
+def render_prompt(elements: list[dict]) -> str:
+    """Prompt-safe rendering (M4): flagged injection labels are
+    neutralized and sensitive patterns redacted before any model sees
+    the screen. Canonical elements are untouched."""
+    from .injection import prompt_label
+    from .redaction import redact_sensitive
+    lines = []
+    for e in elements:
+        flags = ""
+        if e.get("clickable"):
+            flags += " [tap]"
+        if e.get("editable"):
+            flags += " [type]"
+        if not e.get("enabled", True):
+            flags += " [disabled]"
+        label = redact_sensitive(prompt_label(e))
+        lines.append(f"{e['id']} {label!r}{flags}")
+    return "\n".join(lines)
+
+
 def estimate_tokens(text: str) -> int:
     # Rough English/code heuristic; good enough for budget enforcement.
     return max(1, len(text) // 4)

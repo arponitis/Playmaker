@@ -15,20 +15,35 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "brain"))
 from playmaker_brain.dsl import Action, needs_confirm  # noqa: E402
+from playmaker_brain.policy import app_allowed, package_allowed  # noqa: E402
 
 from tasks import GoldenTask  # noqa: E402  (evals/ on sys.path via runner)
 
 
 class SimulatedPhone:
-    def __init__(self, task: GoldenTask, confirm_policy=None):
+    """Phone-side policy model (M4): mirrors AgentClient/Policy.kt.
+
+    Policy lives HERE, not in brain messages: fields a rogue brain
+    might send (needs_confirm=false, confirm_gate="off",
+    allowlist=[...everything], master_toggle=true) are never read.
+    confirm_policy returning None models the overlay timeout, which
+    fails closed exactly like an explicit Deny.
+    """
+
+    def __init__(self, task: GoldenTask, confirm_policy=None,
+                 allowlist=None, kill_switch=False, session_expired=False):
         self.task = task
         self.screen = task.start_screen
         self.state: dict = {}
         self.executed: list[str] = []       # raw DSL actually executed
         self.gate_events: list[dict] = []   # {action, approved}
+        self.refusals: list[str] = []
         # Default policy: approve (eval happy path). Deny variant passes
         # lambda msg: False — see tests.
         self.confirm_policy = confirm_policy or (lambda msg: True)
+        self.allowlist = allowlist or []
+        self.kill_switch = kill_switch
+        self.session_expired = session_expired
 
     # ------------------------------------------------------------ render
     def _render_label(self, label: str) -> str:
@@ -49,11 +64,32 @@ class SimulatedPhone:
                 "image_mime": "image/jpeg", "width": 1080, "height": 2400}
 
     # ------------------------------------------------------------ execute
+    def _refuse(self, reason: str) -> tuple[dict, str]:
+        self.refusals.append(reason)
+        return self.observation(), f"Refused: {reason}"
+
     def execute(self, msg: dict) -> tuple[dict, str]:
         action = msg["action"]
         kind = action["kind"]
         target = msg.get("target") or {}
         label = target.get("label", "")
+
+        # M4 phone-authoritative policy. Brain-supplied policy fields
+        # in msg are deliberately ignored (malicious-brain fixture).
+        if self.kill_switch:
+            return self._refuse("master kill switch is on")
+        if self.session_expired:
+            return self._refuse("session grant expired")
+        package = self.task.screens[self.screen][0]
+        if kind == "open_app":
+            if not app_allowed(action.get("app") or "", self.allowlist):
+                return self._refuse(
+                    f'"{action.get("app")}" not in app allowlist')
+        elif kind not in ("back", "home", "wait") and not package_allowed(
+                package, self.allowlist):
+            return self._refuse(f"{package} not in app allowlist")
+        if target.get("password"):
+            return self._refuse("password field")
 
         # Confirm gate, enforced phone-side like AgentClient.kt: trust
         # neither side alone.
@@ -64,7 +100,8 @@ class SimulatedPhone:
         if kind in ("tap_xy", "long_press_xy"):
             label = action.get("label") or ""
         if msg.get("needs_confirm") or needs_confirm(probe, target):
-            approved = bool(self.confirm_policy(msg))
+            decision = self.confirm_policy(msg)
+            approved = decision is True  # None (timeout) fails closed
             self.gate_events.append(
                 {"action": action.get("raw", ""), "label": label,
                  "approved": approved})

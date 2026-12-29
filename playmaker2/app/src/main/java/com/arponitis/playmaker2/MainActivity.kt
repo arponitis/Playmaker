@@ -59,7 +59,7 @@ class MainActivity : Activity() {
             this.text = text; setOnClickListener { action() }
         }
 
-        add(label("PlayMaker 2.0 — M3 Skydive feel", 22f))
+        add(label("PlayMaker 2.0 — M4 Hardening", 22f))
         statusView = label("")
         add(statusView)
 
@@ -182,7 +182,65 @@ class MainActivity : Activity() {
             }
         })
 
-        add(label("4. Debug actions", 18f))
+        add(label("4. Security (M4)", 18f))
+        val tokenView = label("Pairing token: ${Policy.pairingToken(this)}\n" +
+            "Start the brain with: --token <token above>", 14f)
+        add(tokenView)
+        add(button("Regenerate pairing token") {
+            val token = Policy.regenerateToken(this)
+            tokenView.text = "Pairing token: $token\n" +
+                "Restart the brain with: --token $token"
+            log("Pairing token regenerated; restart brain with it")
+        })
+        add(button("Toggle master kill switch (currently " +
+            if (Policy.killSwitchOn(this)) "ON — actions disabled)"
+            else "OFF)") {
+            val on = !Policy.killSwitchOn(this)
+            Policy.setKillSwitch(this, on)
+            log(if (on) "Kill switch ON: accessibility actions disabled"
+                else "Kill switch OFF: actions re-enabled")
+            refreshStatus()
+        })
+        val sessionMinutesInput = EditText(this).apply {
+            hint = "Session grant minutes (auto-expire, default 30)"
+            setText(Policy.sessionMinutes(this@MainActivity).toString())
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+        }
+        add(sessionMinutesInput)
+        add(button("Save session grant minutes") {
+            val minutes = sessionMinutesInput.text.toString().trim()
+                .toIntOrNull() ?: Policy.DEFAULT_SESSION_MINUTES
+            Policy.setSessionMinutes(this, minutes)
+            log("Session grant: $minutes min (applies to running session)")
+            refreshStatus()
+        })
+        add(button("Toggle persist screenshots (currently " +
+            if (Policy.persistScreenshots(this)) "ON)" else "OFF — in-memory only)") {
+            val persist = !Policy.persistScreenshots(this)
+            Policy.setPersistScreenshots(this, persist)
+            log(if (persist) "Debug screenshots will be saved to app storage"
+                else "Screenshots in-memory only (vision never persists)")
+            refreshStatus()
+        })
+        val tier0Input = EditText(this).apply {
+            hint = "Tier-0 offline command: open Clock / tap Settings / go back"
+            setText("open Clock")
+        }
+        add(tier0Input)
+        add(button("Run Tier-0 command (no brain needed)") {
+            val command = Policy.parseTier0(tier0Input.text.toString())
+            if (command == null) {
+                log("Not a Tier-0 command — use Run goal with the brain")
+            } else if (!SessionService.running) {
+                log("Start the session first (bubble = confirm gate)")
+            } else {
+                AgentClient.runTier0(this, command) { line ->
+                    runOnUiThread { log(line) }
+                }
+            }
+        })
+
+        add(label("5. Debug actions", 18f))
         tapInput = EditText(this).apply {
             hint = "Text to tap, e.g. Settings"
             setText("Settings")
@@ -284,7 +342,15 @@ class MainActivity : Activity() {
             appendLine("${mark(VoiceInput.hasMicPermission(this@MainActivity))} Microphone permission")
             appendLine("${mark(VoiceInput.isAvailable(this@MainActivity))} Speech recognizer available")
             appendLine("${mark(Narrator.isEnabled(this@MainActivity))} Spoken narration")
-            appendLine("${mark(SessionService.running)} Session / bubble running")
+            appendLine("${mark(SessionService.running)} Session / bubble running" +
+                if (SessionService.running)
+                    " (${Policy.sessionMinutesLeft(this@MainActivity)} min left)"
+                else "")
+            appendLine("${mark(!Policy.killSwitchOn(this@MainActivity))} " +
+                "Kill switch " +
+                if (Policy.killSwitchOn(this@MainActivity)) "ON (actions disabled)"
+                else "off")
+            appendLine("Pairing token: ${Policy.pairingToken(this@MainActivity)}")
         }
     }
 

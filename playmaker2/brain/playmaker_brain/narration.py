@@ -1,4 +1,5 @@
-"""Spoken step narration (M3): short summaries, secrets never spoken.
+"""Spoken step narration (M3, redaction unified in M4): short summaries,
+secrets never spoken.
 
 The brain generates the narration line and ships it in the action /
 terminal message; the phone's TTS speaks it verbatim (after its own
@@ -10,27 +11,7 @@ mirror redaction). Rules:
 """
 from __future__ import annotations
 
-import re
-
-# "code is 483920", "OTP: 1234", "password hunter2", "passcode 9988"
-_SECRET_PHRASE_RE = re.compile(
-    r"\b(password|passcode|otp|one[- ]time code|verification code|pin)"
-    r"(\s*(?:is|:|=)\s*|\s+)(\S+)",
-    re.IGNORECASE)
-# Standalone 4-8 digit codes, optionally grouped ("483 920", "12-34-56").
-_CODE_RE = re.compile(r"\b\d{4,8}\b|\b\d{2,4}(?:[ -]\d{2,4}){1,2}\b")
-# Long digit runs (card / account numbers), with separators.
-_LONG_DIGITS_RE = re.compile(r"\b(?:\d[ -]?){9,}\d\b")
-
-
-def redact(text: str) -> str:
-    """Strip secrets from free text before it is spoken or logged aloud."""
-    if not text:
-        return ""
-    out = _SECRET_PHRASE_RE.sub(r"\1 [redacted]", text)
-    out = _LONG_DIGITS_RE.sub("[redacted number]", out)
-    out = _CODE_RE.sub("[redacted code]", out)
-    return out
+from .redaction import redact_for_speech as redact  # noqa: F401  (re-exported)
 
 
 def _label(target: dict | None) -> str:
