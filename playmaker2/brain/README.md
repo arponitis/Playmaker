@@ -1,4 +1,4 @@
-# PlayMaker 2.0 brain (M1)
+# PlayMaker 2.0 brain (M2)
 
 Stdlib-only Python 3.10+ — no pip installs. The brain owns planning:
 tree compaction, action DSL validation, verifier (retry / re-plan /
@@ -57,3 +57,10 @@ python3 bakeoff.py decisions.jsonl \
 
 Reports accuracy, invalid-action rate, p50/p95 latency per model.
 Pick Tier 1 by these numbers, not paper benchmarks.
+
+## Evals (M2)
+
+Golden tasks, simulated phone, eval runner + regression gate live in
+`../evals/` — see `../evals/README.md`. Mock backend now scripts all
+five golden flows (search, message, alarm, setting, form) for the
+simulated suite; simulated numbers never stand in for model quality.
