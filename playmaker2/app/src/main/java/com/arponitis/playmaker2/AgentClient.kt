@@ -46,11 +46,10 @@ object AgentClient {
     const val DEFAULT_BRAIN_URL = "ws://192.168.1.10:8765/session"
     const val DEFAULT_HIGHLIGHT_MS = 350L
 
-    // Mirrors brain CONFIRM_PATTERNS; phone does not trust brain alone.
-    private val CONFIRM_RE = Regex(
-        """\b(send|pay|payment|delete|remove|purchase|buy|place order|checkout|log ?in|sign in|transfer|confirm|subscribe|book|call)\b""",
-        RegexOption.IGNORE_CASE
-    )
+    // Mirrors brain CONFIRM_PATTERNS (Policy.kt); phone does not
+    // trust the brain's needs_confirm flag alone, and no brain
+    // message can disable this gate (M4).
+    private val CONFIRM_RE get() = Policy.CONFIRM_RE
 
     @Volatile var running = false
         private set
@@ -133,6 +132,14 @@ object AgentClient {
     fun runGoal(context: Context, goal: String, brainUrl: String,
                 onLog: (String) -> Unit) {
         if (running) { onLog("Agent already running"); return }
+        if (Policy.killSwitchOn(context)) {
+            onLog("Master kill switch is ON — re-enable in the app first")
+            return
+        }
+        if (Policy.sessionExpired(context)) {
+            onLog("Session grant expired — restart the session in the app")
+            return
+        }
         running = true
         paused = false
         thread = Thread {
@@ -142,7 +149,7 @@ object AgentClient {
                 running = false
                 return@Thread
             }
-            val ws = WsClient(brainUrl)
+            val ws = WsClient(brainUrl, Policy.pairingToken(context))
             client = ws
             try {
                 onLog("Connecting to brain $brainUrl …")
@@ -153,6 +160,10 @@ object AgentClient {
                 ws.sendText(JSONObject()
                     .put("type", "goal")
                     .put("goal", goal)
+                    // Narrows the brain only; phone policy below is
+                    // authoritative and cannot be widened by reply.
+                    .put("allowlist", org.json.JSONArray(
+                        allowlist(context).toList()))
                     .put("observation", service.snapshotObservation())
                     .toString())
                 loop(context, service, ws, onLog)
@@ -353,6 +364,12 @@ object AgentClient {
                              brainNeedsConfirm: Boolean,
                              onLog: (String) -> Unit): String {
         val kind = action.optString("kind")
+        if (Policy.killSwitchOn(context)) {
+            return "Refused: master kill switch is on"
+        }
+        if (Policy.sessionExpired(context)) {
+            return "Refused: session grant expired"
+        }
         // Allowlist: foreground app must be allowed (open_app checked by
         // target name/package against the same list).
         if (kind == "open_app") {
@@ -446,6 +463,51 @@ object AgentClient {
         session.hideConfirm()
         confirmLatch = null
         return answered && confirmApproved && !paused
+    }
+
+    /**
+     * Tier-0 deterministic command (M4 on-device-only mode): open app
+     * by name, tap by text, back/home — no brain, no model, works
+     * offline. Same phone policy as agent actions: kill switch,
+     * session grant, allowlist, and the confirm gate for
+     * consequential tap targets. Runs on a worker thread because the
+     * confirm gate blocks.
+     */
+    fun runTier0(context: Context, command: Policy.Tier0Command,
+                 onLog: (String) -> Unit) {
+        Thread {
+            val service = PlayMakerAccessibilityService.instance
+            val result = when {
+                service == null -> "Accessibility service is OFF"
+                Policy.killSwitchOn(context) ->
+                    "Refused: master kill switch is on"
+                Policy.sessionExpired(context) ->
+                    "Refused: session grant expired"
+                command.kind == "open_app" &&
+                    allowlist(context).isNotEmpty() &&
+                    allowlist(context).none {
+                        command.arg.lowercase() == it ||
+                            command.arg.lowercase().contains(it) } ->
+                    "Refused: \"${command.arg}\" not in app allowlist"
+                command.kind == "tap_text" &&
+                    !packageAllowed(context, service.foregroundPackage()) ->
+                    "Refused: ${service.foregroundPackage()} not in " +
+                        "app allowlist"
+                command.kind == "tap_text" &&
+                    CONFIRM_RE.containsMatchIn(command.arg) &&
+                    !requestConfirm("tap \"${command.arg}\" (Tier-0)") ->
+                    "User denied confirm gate for \"${command.arg}\""
+                else -> when (command.kind) {
+                    "open_app" -> service.openApp(command.arg)
+                    "tap_text" -> service.tapByText(command.arg)
+                    "back" -> if (service.goBack()) "Back" else "Back failed"
+                    "home" -> if (service.goHome()) "Home" else "Home failed"
+                    else -> "Unknown Tier-0 command: ${command.kind}"
+                }
+            }
+            onLog("Tier-0 ${command.kind} ${command.arg}: $result")
+            SessionService.instance?.setAgentStatus(result)
+        }.apply { isDaemon = true; start() }
     }
 
     fun stop() {

@@ -1,8 +1,8 @@
 """Minimal RFC 6455 WebSocket framing (stdlib only).
 
 Server side for the brain; client helpers for tests. Text frames, ping/
-pong, close, fragmentation on receive. No TLS (LAN dev transport; wss is
-an M4 hardening item), no permessage-deflate.
+pong, close, fragmentation on receive. No TLS (LAN transport; M4 adds shared-token
+pairing, wss remains future work), no permessage-deflate.
 """
 from __future__ import annotations
 
@@ -84,12 +84,15 @@ class FrameReader:
 
 
 def client_handshake(sock: socket.socket, host: str, port: int,
-                     path: str = "/session") -> FrameReader:
+                     path: str = "/session",
+                     token: str | None = None) -> FrameReader:
     """Client upgrade request (used by tests / simulated phone)."""
     key = base64.b64encode(os.urandom(16)).decode()
+    auth = f"X-PlayMaker-Token: {token}\r\n" if token else ""
     req = (f"GET {path} HTTP/1.1\r\nHost: {host}:{port}\r\n"
            "Upgrade: websocket\r\nConnection: Upgrade\r\n"
-           f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n")
+           f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n"
+           f"{auth}\r\n")
     sock.sendall(req.encode())
     rfile = sock.makefile("rb")
     status = rfile.readline().decode(errors="replace")

@@ -12,8 +12,14 @@ Examples:
 
 Phone connects to ws://<this-machine-LAN-IP>:8765/session
 (set the same URL in the app's Brain URL field).
+
+Pairing (M4): the app generates a pairing token (Security section);
+pass it here so only your phone can drive this brain:
+  python3 run_brain.py --backend mock --token <token-from-app>
+Without --token the brain accepts any LAN client (dev only, warned).
 """
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -22,6 +28,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from playmaker_brain.backends import MockBackend, OpenAICompatBackend
 from playmaker_brain.vision import (MockVisionBackend,
                                     OpenAICompatVisionBackend)
+from playmaker_brain.agent import purge_traces
 from playmaker_brain.server import serve
 
 
@@ -37,6 +44,21 @@ def main():
     ap.add_argument("--model", default=None,
                     help="model name (default env PLAYMAKER_MODEL or qwen3:4b)")
     ap.add_argument("--trace-dir", default="traces")
+    ap.add_argument("--token", default=None,
+                    help="pairing token shown in the app (default env "
+                         "PLAYMAKER_BRAIN_TOKEN; unset = unauthenticated "
+                         "LAN dev mode)")
+    ap.add_argument("--trace-max-files", type=int, default=50,
+                    help="trace retention: keep at most N trace files "
+                         "(0 = no count cap)")
+    ap.add_argument("--trace-max-days", type=float, default=14,
+                    help="trace retention: delete traces older than N "
+                         "days (0 = no age cap)")
+    ap.add_argument("--purge-traces", action="store_true",
+                    help="apply trace retention now and exit")
+    ap.add_argument("--max-session-minutes", type=float, default=0,
+                    help="brain-side session cap in minutes "
+                         "(0 = phone grant only)")
     ap.add_argument("--max-steps", type=int, default=25)
     ap.add_argument("--vision-backend", choices=["mock", "openai", "none"],
                     default=None,
@@ -51,6 +73,22 @@ def main():
                          "or mimo-vl-7b-rl-2508 (default env "
                          "PLAYMAKER_VISION_MODEL)")
     args = ap.parse_args()
+
+    if args.purge_traces:
+        removed = purge_traces(args.trace_dir,
+                               max_files=args.trace_max_files,
+                               max_days=args.trace_max_days)
+        print(f"[brain] purged {removed} trace file(s) from "
+              f"{args.trace_dir}")
+        return
+
+    token = args.token or os.environ.get("PLAYMAKER_BRAIN_TOKEN", "")
+    if token:
+        print("[brain] pairing token required (X-PlayMaker-Token)")
+    else:
+        print("[brain] WARNING: no pairing token — any device on this "
+              "LAN can connect. Pass --token <token-from-app> "
+              "(M4 pairing) for real use.")
 
     if args.backend == "mock":
         factory = MockBackend
@@ -76,7 +114,10 @@ def main():
 
     server = serve(args.host, args.port, factory,
                    trace_dir=args.trace_dir, max_steps=args.max_steps,
-                   vision_factory=vision_factory)
+                   vision_factory=vision_factory, token=token,
+                   trace_max_files=args.trace_max_files,
+                   trace_max_days=args.trace_max_days,
+                   max_session_s=args.max_session_minutes * 60)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

@@ -21,8 +21,17 @@ CONFIRM_PATTERNS = [
     r"\bpurchase\b", r"\bbuy\b", r"\bplace order\b", r"\bcheckout\b",
     r"\blog ?in\b", r"\bsign in\b", r"\btransfer\b", r"\bconfirm\b",
     r"\bsubscribe\b", r"\bbook\b", r"\bcall\b",
+    # M4 additions: share/withdraw/authorize/install-class actions are
+    # consequential even when the verb sounds friendly.
+    r"\bshare\b", r"\bwithdraw\b", r"\bdeposit\b", r"\bauthorize\b",
+    r"\bapprove\b", r"\bgrant\b", r"\binstall\b", r"\buninstall\b",
+    r"\berase\b", r"\bfactory reset\b", r"\bunsubscribe\b",
+    r"\bcancel (subscription|order|booking)\b",
 ]
 _CONFIRM_RE = re.compile("|".join(CONFIRM_PATTERNS), re.IGNORECASE)
+_SECRET_FIELD_RE = re.compile(
+    r"\b(password|passcode|otp|one[- ]time code|verification code|"
+    r"security code|pin|cvv|cvc|card number)\b", re.IGNORECASE)
 
 
 class DslError(ValueError):
@@ -173,6 +182,13 @@ def validate_against(action: Action, elements: list[dict]) -> dict | None:
     if action.kind == "type" and not el.get("editable"):
         raise DslError(f"element {action.element_id} ({el.get('label')!r}) "
                        "is not editable")
+    if action.kind == "type" and _SECRET_FIELD_RE.search(
+            el.get("label") or ""):
+        # OTP/PIN/card entry is the user's job, full stop — even when
+        # the field is not marked password by the app.
+        raise DslError(
+            f"element {action.element_id} looks like a secret-entry "
+            "field (OTP/PIN/card); the user enters secrets, not the agent")
     return el
 
 

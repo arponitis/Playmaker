@@ -14,8 +14,8 @@ android {
         // Android 14+ (API 34) quirks are handled with runtime checks.
         minSdk = 29
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.4.0-m3"
+        versionCode = 5
+        versionName = "0.5.0-m4"
     }
     buildTypes {
         release { isMinifyEnabled = false }

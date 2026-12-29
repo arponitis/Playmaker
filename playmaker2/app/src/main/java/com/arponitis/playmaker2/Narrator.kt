@@ -21,20 +21,8 @@ object Narrator {
     private const val TAG = "PlayMaker2.TTS"
     const val KEY_NARRATION = "narration_enabled"
 
-    // Mirrors narration.py redaction.
-    private val SECRET_PHRASE_RE = Regex(
-        """\b(password|passcode|otp|one[- ]time code|verification code|pin)(\s*(?:is|:|=)\s*|\s+)(\S+)""",
-        RegexOption.IGNORE_CASE
-    )
-    private val LONG_DIGITS_RE = Regex("""\b(?:\d[ -]?){9,}\d\b""")
-    private val CODE_RE = Regex("""\b\d{4,8}\b|\b\d{2,4}(?:[ -]\d{2,4}){1,2}\b""")
-
-    fun redact(text: String): String {
-        var out = SECRET_PHRASE_RE.replace(text, "$1 [redacted]")
-        out = LONG_DIGITS_RE.replace(out, "[redacted number]")
-        out = CODE_RE.replace(out, "[redacted code]")
-        return out
-    }
+    // Mirrors brain/redaction.py via Policy (M4 unified redaction).
+    fun redact(text: String): String = Policy.redactForSpeech(text)
 
     fun isEnabled(context: Context): Boolean =
         context.getSharedPreferences(AgentClient.PREFS, Context.MODE_PRIVATE)

@@ -84,9 +84,30 @@ class SessionService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    private val expiryHandler = Handler(Looper.getMainLooper())
+    private val expiryCheck = object : Runnable {
+        override fun run() {
+            if (!running) return
+            if (Policy.sessionExpired(this@SessionService)) {
+                // Session grant auto-expires (M4): stop agent + bubble.
+                // Re-starting the session in the app re-grants.
+                Toast.makeText(this@SessionService,
+                    "PlayMaker session expired — restart in the app",
+                    Toast.LENGTH_LONG).show()
+                AgentClient.stop()
+                stopSelf()
+                return
+            }
+            expiryHandler.postDelayed(this, 30_000)
+        }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         running = true
         instance = this
+        Policy.markSessionStart(this)
+        expiryHandler.removeCallbacks(expiryCheck)
+        expiryHandler.postDelayed(expiryCheck, 30_000)
         startForegroundTyped()
         showBubble()
         setStatus("Session running. Accessibility: " +
@@ -95,6 +116,7 @@ class SessionService : Service() {
     }
 
     override fun onDestroy() {
+        expiryHandler.removeCallbacks(expiryCheck)
         AgentClient.stop()
         VoiceInput.stop()
         Narrator.stop()
@@ -311,6 +333,16 @@ class SessionService : Service() {
             onPartial = { partial -> setStatus("🎤 $partial") },
             onResult = { goal ->
                 refreshBubbleButtons()
+                // M4 Tier-0: deterministic commands run on-device,
+                // no brain needed. Anything else is a brain goal.
+                val tier0 = Policy.parseTier0(goal)
+                if (tier0 != null) {
+                    setStatus("Tier-0: $goal")
+                    AgentClient.runTier0(this, tier0) { line ->
+                        setAgentStatus(line)
+                    }
+                    return@start
+                }
                 setStatus("Goal: $goal")
                 val prefs = getSharedPreferences(AgentClient.PREFS, MODE_PRIVATE)
                 val brainUrl = prefs.getString(

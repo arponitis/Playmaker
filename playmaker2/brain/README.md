@@ -1,4 +1,4 @@
-# PlayMaker 2.0 brain (M3)
+# PlayMaker 2.0 brain (M4)
 
 Stdlib-only Python 3.10+ — no pip installs. The brain owns planning:
 tree compaction, action DSL validation, verifier (retry / re-plan /
@@ -23,6 +23,21 @@ Then in the app: Brain URL = `ws://<brain-machine-LAN-IP>:8765/session`,
 start session, Run goal. Traces land in `brain/traces/trace-<id>.jsonl`
 (one JSON line per step: elements, raw model output, action, verdict,
 latency, token usage when the endpoint reports it).
+
+Pairing (M4): the app generates a pairing token (Security section).
+Start the brain with `--token <token-from-app>` (or env
+`PLAYMAKER_BRAIN_TOKEN`) and only that phone can connect; wrong or
+missing tokens get HTTP 401 at the handshake. Without a token the
+brain warns loudly and accepts any LAN client (dev only). Still
+`ws://` plaintext — trusted LAN only, see `../docs/THREAT_MODEL.md`.
+
+Hardening (M4): screen text is injection-scanned and redacted before
+any model sees it (flagged labels neutralized; execution of a flagged
+target blocked unless the goal names it); traces are deep-redacted,
+never contain screenshots, and are retention-capped
+(`--trace-max-files 50 --trace-max-days 14` defaults;
+`--purge-traces` applies caps and exits). `--max-session-minutes`
+adds a brain-side session cap mirroring the phone grant.
 
 Env equivalents: `PLAYMAKER_MODEL_URL`, `PLAYMAKER_MODEL`,
 `PLAYMAKER_MODEL_KEY` (only for hosted OpenAI-compatible endpoints).
@@ -66,7 +81,8 @@ discards the in-flight action and re-plans.
 
 ## Protocol
 
-JSON over WebSocket. Phone → brain: `goal` (goal + first observation),
+JSON over WebSocket (handshake carries `X-PlayMaker-Token` when
+paired). Phone → brain: `goal` (goal + allowlist + first observation),
 then `observation` (compact elements + last result) after each action;
 M3 adds `screenshot` / `screenshot_unavailable` and `pause` / `resume`.
 Brain → phone: `action` (DSL action + resolved target + needs_confirm
@@ -79,11 +95,14 @@ Brain → phone: `action` (DSL action + resolved target + needs_confirm
 python3 -m unittest discover -s tests -v
 ```
 
-40 tests: DSL/compaction/verifier, thin-tree heuristic, vision action
+62 tests: DSL/compaction/verifier, thin-tree heuristic, vision action
 parse/validation, narration redaction, pause/resume, a simulated
-thin-canvas task completing via mock vision, and a simulated phone
+thin-canvas task completing via mock vision, a simulated phone
 running "Open Clock and set a 7am alarm" through the real WebSocket
-server with the mock backend.
+server with the mock backend, and M4 hardening (redaction, injection
+guard incl. golden flow with injection riding along, confirm/allowlist
+policy, trace retention, pairing-token auth over a real socket,
+session expiry).
 
 ## Bake-off (M1 gate, run on the M3)
 

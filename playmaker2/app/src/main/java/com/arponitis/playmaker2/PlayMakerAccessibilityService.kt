@@ -35,6 +35,9 @@ class PlayMakerAccessibilityService : AccessibilityService() {
 
     companion object {
         private const val TAG = "PlayMaker2.A11y"
+        private val SECRET_FIELD_RE = Regex(
+            """\b(password|passcode|otp|one[- ]time code|verification code|security code|pin|cvv|cvc|card number)\b""",
+            RegexOption.IGNORE_CASE)
         @Volatile var instance: PlayMakerAccessibilityService? = null
             private set
     }
@@ -95,11 +98,18 @@ class PlayMakerAccessibilityService : AccessibilityService() {
             ?: return "No active window (is another app in the foreground?)"
         val json = nodeToJson(root, 0)
         val pretty = json.toString(2)
+        // M4: dump is already password-free + redacted in nodeToJson;
+        // logcat gets the same redacted text, never raw screen content.
         Log.i(TAG, "UI tree for ${root.packageName}:\n$pretty")
         val file = File(filesDir, "tree-latest.json")
         file.writeText(pretty)
-        // Also keep a timestamped copy for trace/eval work later.
-        File(filesDir, "tree-${System.currentTimeMillis()}.json").writeText(pretty)
+        File(filesDir, "tree-${System.currentTimeMillis()}.json")
+            .writeText(pretty)
+        // Retention: keep latest + newest 4 timestamped dumps.
+        filesDir.listFiles { f -> f.name.startsWith("tree-") &&
+            f.name != "tree-latest.json" }
+            ?.sortedByDescending { it.lastModified() }
+            ?.drop(4)?.forEach { it.delete() }
         return "Tree dumped: ${countNodes(root)} nodes -> ${file.absolutePath}"
     }
 
@@ -111,9 +121,17 @@ class PlayMakerAccessibilityService : AccessibilityService() {
 
     private fun nodeToJson(node: AccessibilityNodeInfo, depth: Int): JSONObject {
         val bounds = Rect().also { node.getBoundsInScreen(it) }
+        // M4 fix: password contents are NEVER serialized (an earlier
+        // version put node.text here despite the comment below), and
+        // other screen text is redacted before dump/log.
+        val text = if (node.isPassword) "[password field]"
+            else node.text?.toString()?.let { Policy.redactSensitive(it) }
+        val desc = if (node.isPassword) null
+            else node.contentDescription?.toString()
+                ?.let { Policy.redactSensitive(it) }
         val obj = JSONObject()
-            .put("text", node.text?.toString() ?: JSONObject.NULL)
-            .put("contentDescription", node.contentDescription?.toString() ?: JSONObject.NULL)
+            .put("text", text ?: JSONObject.NULL)
+            .put("contentDescription", desc ?: JSONObject.NULL)
             .put("className", node.className?.toString() ?: JSONObject.NULL)
             .put("packageName", node.packageName?.toString() ?: JSONObject.NULL)
             .put("viewId", node.viewIdResourceName ?: JSONObject.NULL)
@@ -122,7 +140,6 @@ class PlayMakerAccessibilityService : AccessibilityService() {
             .put("editable", node.isEditable)
             .put("enabled", node.isEnabled)
             .put("visible", node.isVisibleToUser)
-            // Never serialize password contents, even in a debug dump.
             .put("password", node.isPassword)
         if (depth < 40) { // guard against pathological trees
             val children = JSONArray()
@@ -142,6 +159,9 @@ class PlayMakerAccessibilityService : AccessibilityService() {
      * Skips our own package so the overlay/main UI can't tap itself.
      */
     fun tapByText(query: String): String {
+        if (Policy.killSwitchOn(this)) {
+            return "Refused: master kill switch is on"
+        }
         val root = rootInActiveWindow ?: return "No active window"
         val matches = mutableListOf<AccessibilityNodeInfo>()
         collectMatches(root, query.trim(), matches)
@@ -202,6 +222,7 @@ class PlayMakerAccessibilityService : AccessibilityService() {
     }
 
     fun gestureTap(x: Float, y: Float): Boolean {
+        if (Policy.killSwitchOn(this)) return false
         val path = Path().apply { moveTo(x, y) }
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0, 60))
@@ -209,8 +230,10 @@ class PlayMakerAccessibilityService : AccessibilityService() {
         return dispatchGesture(gesture, null, null)
     }
 
-    fun goHome(): Boolean = performGlobalAction(GLOBAL_ACTION_HOME)
-    fun goBack(): Boolean = performGlobalAction(GLOBAL_ACTION_BACK)
+    fun goHome(): Boolean =
+        !Policy.killSwitchOn(this) && performGlobalAction(GLOBAL_ACTION_HOME)
+    fun goBack(): Boolean =
+        !Policy.killSwitchOn(this) && performGlobalAction(GLOBAL_ACTION_BACK)
 
     @Suppress("unused") // used from M1; keeps the API surface documented
     fun setText(node: AccessibilityNodeInfo, text: String): Boolean {
@@ -294,6 +317,12 @@ class PlayMakerAccessibilityService : AccessibilityService() {
      * observation. Password nodes are never tapped-for-typing or typed.
      */
     fun executeAction(action: JSONObject, target: JSONObject?): String {
+        if (Policy.killSwitchOn(this)) {
+            return "Refused: master kill switch is on"
+        }
+        if (Policy.sessionExpired(this)) {
+            return "Refused: session grant expired"
+        }
         return when (val kind = action.optString("kind")) {
             "tap", "long_press" -> {
                 val node = findTargetNode(target)
@@ -336,6 +365,10 @@ class PlayMakerAccessibilityService : AccessibilityService() {
                 when {
                     node == null -> "Type failed: element not found"
                     node.isPassword -> "Refused: never type into password fields"
+                    SECRET_FIELD_RE.containsMatchIn(
+                        target?.optString("label") ?: "") ->
+                        "Refused: secret-entry field (OTP/PIN/card) — " +
+                            "the user enters secrets, not the agent"
                     !node.isEditable -> "Type failed: element not editable"
                     else -> {
                         node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
@@ -449,6 +482,9 @@ class PlayMakerAccessibilityService : AccessibilityService() {
 
     /** Open by package name, or by launcher label (e.g. "Clock"). */
     fun openApp(nameOrPackage: String): String {
+        if (Policy.killSwitchOn(this)) {
+            return "Refused: master kill switch is on"
+        }
         val pm = packageManager
         var launch: Intent? = pm.getLaunchIntentForPackage(nameOrPackage)
         if (launch == null) {

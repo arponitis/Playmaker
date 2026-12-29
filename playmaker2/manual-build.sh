@@ -14,7 +14,7 @@ $BT/aapt2 link -o $OUT/app-unsigned.apk \
   -I $SDK/platforms/android-35/android.jar \
   --manifest $OUT/AndroidManifest.xml \
   --min-sdk-version 29 --target-sdk-version 35 \
-  --version-code 4 --version-name 0.4.0-m3 \
+  --version-code 5 --version-name 0.5.0-m4 \
   $OUT/res/res.zip
 echo "== kotlinc =="
 ~/workspace/toolchain/kotlinc/bin/kotlinc \

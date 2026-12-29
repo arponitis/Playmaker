@@ -163,4 +163,23 @@ not benchmarks from papers. Re-run on every model/prompt change (M2 evals).
   completing via mock vision) pass; APK 0.4.0-m3. On-device M3 exit
   (hands-free goal, watch highlight, grab control, thin-tree app)
   pending his run; checklist in `playmaker2/README.md`.
-- Next: M4 hardening / product decision.
+- **M4 built 2026-12-28**: hardening — threat model
+  (`playmaker2/docs/THREAT_MODEL.md`), prompt-injection guard
+  (pattern scan, flagged labels neutralized in prompt, execution
+  blocked with ask_user unless goal names target, then force-gated),
+  confirm-gate audit (share/withdraw/authorize/install/erase added;
+  malicious-brain fixture proves gate/allowlist/kill/expiry cannot be
+  weakened by wire fields; confirm timeout fails closed), unified
+  redaction (email/phone/SSN/card/OTP in prompt+trace, stricter for
+  speech, phone mirror; fixed debug tree dump serializing password
+  text), trace retention (50 files/14 days, purge command, gitignored),
+  screenshots in-memory only by default, session grant auto-expiry
+  (30 min default) + master kill switch, pairing-token brain auth
+  (phone-generated, handshake header, tested over real socket),
+  Tier-0 deterministic on-device commands (open/tap/back/home via
+  voice/typed, full policy, no brain). Brain tests 62, eval tests 26
+  pass; APK 0.5.0-m4. Product decision: portfolio + sideload, not
+  Play Store (Accessibility policy). On-device M4 exit (pairing,
+  expiry, kill switch, injection screen, Tier-0 offline) pending his
+  run; checklist in `playmaker2/README.md`.
+- Next: M5 showcase/release.

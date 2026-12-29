@@ -10,11 +10,14 @@ import java.security.SecureRandom
 /**
  * Minimal RFC 6455 WebSocket client (dependency-free, ws:// only).
  *
- * LAN dev transport to the brain: no TLS in M1 (wss is an M4 hardening
- * item). Text frames, ping->pong, fragmentation on receive, masked sends
+ * LAN transport to the brain: no TLS yet (wss is future work); M4 adds
+ * shared-token pairing via the X-PlayMaker-Token handshake header so
+ * only this phone can drive a token-configured brain. Text frames,
+ * ping->pong, fragmentation on receive, masked sends
  * as the RFC requires of clients. Blocking I/O — call from a worker thread.
  */
-class WsClient(private val url: String) {
+class WsClient(private val url: String,
+               private val token: String? = null) {
 
     private var socket: Socket? = null
     private var input: BufferedInputStream? = null
@@ -36,15 +39,23 @@ class WsClient(private val url: String) {
 
         val keyBytes = ByteArray(16).also { SecureRandom().nextBytes(it) }
         val key = Base64.encodeToString(keyBytes, Base64.NO_WRAP)
+        val auth = if (!token.isNullOrBlank())
+            "X-PlayMaker-Token: $token\r\n" else ""
         val request = "GET $path HTTP/1.1\r\n" +
             "Host: $host:$port\r\n" +
             "Upgrade: websocket\r\nConnection: Upgrade\r\n" +
-            "Sec-WebSocket-Key: $key\r\nSec-WebSocket-Version: 13\r\n\r\n"
+            "Sec-WebSocket-Key: $key\r\nSec-WebSocket-Version: 13\r\n" +
+            auth + "\r\n"
         s.getOutputStream().write(request.toByteArray(Charsets.UTF_8))
         s.getOutputStream().flush()
 
         val status = readLine()
-        check(status.contains("101")) { "Brain handshake failed: $status" }
+        check(status.contains("101")) {
+            if (status.contains("401"))
+                "Brain rejected pairing token — start the brain with " +
+                    "--token <token shown in app Security section>"
+            else "Brain handshake failed: $status"
+        }
         while (true) { // drain headers
             val line = readLine()
             if (line.isEmpty()) break
