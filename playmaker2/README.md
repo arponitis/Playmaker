@@ -1,4 +1,13 @@
-# PlayMaker 2.0 — M4 Hardening
+# PlayMaker 2.0 — M5 Showcase/Release
+
+| # | Milestone | Status |
+|---|---|---|
+| M0 | Skeleton that taps | ✅ device-verified 2026-12-28 |
+| M1 | Agent loop (brain, DSL, verifier, traces) | 🧪 simulation-verified; device exit pending |
+| M2 | Golden tasks + evals + regression gate | 🧪 simulated 50/50; device exit pending |
+| M3 | Voice, narration, highlight, interrupt, vision | 🧪 simulation-verified; device exit pending |
+| M4 | Hardening (injection guard, pairing, kill switch, Tier-0) | 🧪 simulation-verified; device exit pending |
+| M5 | Showcase README, demo + release docs, changelog | 📦 this release (`docs/DEMO.md`, `docs/RELEASE.md`, `CHANGELOG.md`) |
 
 Android full-control phone agent, successor to the 2022 Playmaker gesture
 project. M0 proved the hands (tree dump, tap-by-text, overlay bubble,
@@ -29,8 +38,10 @@ connection, unified redaction (prompt/trace/narration; screenshots
 in-memory only by default, traces retention-capped), and Tier-0
 deterministic on-device commands (open/tap/back/home, no brain).
 Safety checklist: `docs/SAFETY_REVIEW.md`; on-device limits:
-`docs/ON_DEVICE_ONLY.md`. See `PLAN.md` for the roadmap (M5 next)
-and `brain/README.md` for brain + vision setup.
+`docs/ON_DEVICE_ONLY.md`. M5 adds the showcase root README, demo
+script (`docs/DEMO.md`), release process (`docs/RELEASE.md`), and
+`CHANGELOG.md`. See `PLAN.md` for the roadmap and `brain/README.md`
+for brain + vision setup.
 
 Package: `com.arponitis.playmaker2` · compileSdk/targetSdk 35 ·
 minSdk 29 (Android 10; everything M0 needs is mature there, Android 14+
